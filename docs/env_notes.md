@@ -55,4 +55,3 @@ illustration and not a performance result.
 ## Still to confirm
 
 - The velocity limits are assumed until the frozen Go2 controller is chosen.
-- The discrete action table is a placeholder until it is checked against the baseline paper.
