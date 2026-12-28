@@ -6,6 +6,7 @@ Example: python scripts/evaluate.py runs/ppo_diff_seed0 --suites C1 C2 --out doc
 import argparse
 import csv
 import json
+import re
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
@@ -84,6 +85,39 @@ def summarise(rows):
     return out
 
 
+def aggregate(rows, samples=2000):
+    """Mean over training seeds for one policy variant on one suite.
+
+    The interval resamples training seeds first and then episodes, so it covers both the
+    spread between seeds and between episodes. With few seeds it is only a rough guide.
+    """
+    seeds = sorted({row["train_seed"] for row in rows})
+    out = {k: rows[0][k] for k in ("algo", "mode", "suite")}
+    out = {"variant": variant_name(rows[0]["run"]), **out, "seeds": len(seeds)}
+    rng = np.random.default_rng(0)
+    groups = [[row for row in rows if row["train_seed"] == seed] for seed in seeds]
+    data = np.array([[[row[k] for k in METRICS] for row in group] for group in groups])
+    n_seeds, n_episodes = data.shape[:2]
+    means = np.empty((samples, len(METRICS)))
+    for i in range(samples):
+        picked = rng.integers(n_seeds, size=n_seeds)[:, None]
+        means[i] = data[picked, rng.integers(n_episodes, size=(n_seeds, n_episodes))].mean((0, 1))
+    low, high = np.percentile(means, [2.5, 97.5], axis=0)
+    for j, key in enumerate(METRICS):
+        per_seed = data[:, :, j].mean(axis=1)
+        out[key], out[f"{key}_low"], out[f"{key}_high"] = per_seed.mean(), low[j], high[j]
+        out[f"{key}_seed_min"], out[f"{key}_seed_max"] = per_seed.min(), per_seed.max()
+    clearances = np.sort(data[:, :, METRICS.index("min_clearance")], axis=1)
+    out["worst10_clearance"] = clearances[:, : max(1, n_episodes // 10)].mean()
+    out["latency_ms"] = np.median([row["latency_ms"] for row in rows])
+    return out
+
+
+def variant_name(run):
+    """Name of a run without its training seed."""
+    return re.sub(r"_seed\d+$", "", run)
+
+
 def write_csv(path, rows):
     with open(path, "w", newline="", encoding="utf-8") as file:
         writer = csv.DictWriter(file, rows[0].keys())
@@ -108,6 +142,10 @@ def main():
     write_csv(args.out / "episodes.csv", [row for rows in results for row in rows])
     table = [summarise(rows) for rows in results]
     write_csv(args.out / "summary.csv", table)
+    groups = {}
+    for rows in results:
+        groups.setdefault((variant_name(rows[0]["run"]), rows[0]["suite"]), []).extend(rows)
+    write_csv(args.out / "by_variant.csv", [aggregate(rows) for rows in groups.values()])
     for row in table:
         print(
             f"{row['run']:22s} {row['suite']:16s} success {row['success']:.3f} "

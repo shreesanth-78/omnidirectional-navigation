@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from evaluate import bootstrap_ci, evaluate, summarise, write_csv  # noqa: E402
+from evaluate import METRICS, aggregate, bootstrap_ci, evaluate, summarise, write_csv  # noqa: E402
 from train import train  # noqa: E402
 
 from go2_nav.config import EnvCfg, apply_overrides  # noqa: E402
@@ -84,6 +84,24 @@ def test_bootstrap_interval_contains_mean():
     values = np.random.default_rng(0).random(200)
     low, high = bootstrap_ci(values)
     assert low < values.mean() < high and high - low < 0.12
+
+
+def test_aggregate_averages_over_seeds():
+    rng = np.random.default_rng(0)
+    rows = [
+        {
+            "run": f"full_seed{seed}", "algo": "ppo", "mode": "omni", "suite": "C4",
+            "train_seed": seed, "latency_ms": 1.0,
+            **{k: float(rng.random() < rate) for k in METRICS},
+        }
+        for seed, rate in enumerate((0.2, 0.5, 0.8))
+        for _ in range(100)
+    ]
+    out = aggregate(rows, samples=300)
+    assert out["variant"] == "full" and out["seeds"] == 3
+    assert out["success"] == pytest.approx(np.mean([row["success"] for row in rows]))
+    assert out["success_low"] < 0.4 and out["success_high"] > 0.6
+    assert out["success_seed_min"] < 0.35 and out["success_seed_max"] > 0.65
 
 
 def test_last_stage_has_no_gate():
