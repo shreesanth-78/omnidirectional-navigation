@@ -43,11 +43,12 @@ def test_training_and_evaluation_are_reproducible(tmp_path, algo, mode):
     assert total == pytest.approx(1.0, abs=1e-3)
 
 
-def test_resumed_run_equals_uninterrupted_run(tmp_path):
+@pytest.mark.parametrize("algo, frames", [("ppo", 1), ("ppo", 3), ("recurrent_ppo", 1)])
+def test_resumed_run_equals_uninterrupted_run(tmp_path, algo, frames):
     def run(name, **kwargs):
         return train(
-            "ppo", "omni", 5, 4096, tmp_path / name, "C4", hyperparameters=SHORT["ppo"],
-            checkpoint_every=2500, **kwargs,
+            algo, "omni", 5, 4096, tmp_path / name, "C4", hyperparameters=SHORT["ppo"],
+            checkpoint_every=2500, frames=frames, **kwargs,
         )
 
     whole = run("whole")
@@ -64,6 +65,9 @@ def test_resumed_run_equals_uninterrupted_run(tmp_path):
     assert logs[0] == logs[1]
     with pytest.raises(ValueError):
         run("cut", resume=True, curriculum=False)
+    for sensor in ("nominal", "blind_90", "delay_3"):
+        rows = [evaluate(tmp_path / name, "C1", 2, sensor) for name in ("whole", "cut")]
+        assert [r["return"] for r in rows[0]] == [r["return"] for r in rows[1]]
 
 
 def test_ablation_switches(tmp_path):
@@ -91,7 +95,7 @@ def test_aggregate_averages_over_seeds():
     rows = [
         {
             "run": f"full_seed{seed}", "algo": "ppo", "mode": "omni", "suite": "C4",
-            "train_seed": seed, "latency_ms": 1.0,
+            "sensor": "nominal", "train_seed": seed, "latency_ms": 1.0,
             **{k: float(rng.random() < rate) for k in METRICS},
         }
         for seed, rate in enumerate((0.2, 0.5, 0.8))

@@ -21,6 +21,12 @@ from go2_nav.config import EnvCfg, apply_overrides  # noqa: E402
 from go2_nav.curriculum import EVAL_SEED_START, SUITES  # noqa: E402
 from go2_nav.wrappers import make_env  # noqa: E402
 
+# Sensor conditions, applied at evaluation only.
+SENSORS = {
+    "nominal": {},
+    "blind_90": {"blind_deg": 90.0},
+    "delay_3": {"delay": 3},
+}
 METRICS = (
     "success", "collision", "timeout", "min_clearance", "path_len", "time", "mean_jerk", "return",
 )
@@ -29,34 +35,43 @@ METRICS = (
 def load_run(run):
     """Return the model and the training record of a run folder."""
     import torch
+    from sb3_contrib import RecurrentPPO
     from stable_baselines3 import DQN, PPO
 
     torch.set_num_threads(1)
     record = json.loads((Path(run) / "config.json").read_text(encoding="utf-8"))
-    model = {"dqn": DQN, "ppo": PPO}[record["algo"]].load(Path(run) / "model", device="cpu")
+    algorithm = {"dqn": DQN, "ppo": PPO, "recurrent_ppo": RecurrentPPO}[record["algo"]]
+    model = algorithm.load(Path(run) / "model", device="cpu")
     return model, record
 
 
-def evaluate(run, suite, episodes):
+def evaluate(run, suite, episodes, sensor="nominal"):
     """Run the deterministic policy and return one row per episode."""
     model, record = load_run(run)
-    env = make_env(record["mode"], apply_overrides(EnvCfg(), record["env"]), SUITES[suite])
+    cfg = apply_overrides(EnvCfg(), record["env"])
+    cfg = apply_overrides(cfg, {"lidar": SENSORS[sensor]})
+    env = make_env(record["mode"], cfg, SUITES[suite], record.get("frames", 1))
     rows = []
     for i in range(episodes):
         seed = EVAL_SEED_START + i
         obs, _ = env.reset(seed=seed)
         latency, done = [], False
+        memory, first = None, np.ones(1, dtype=bool)
         while not done:
             start = time.perf_counter()
-            action, _ = model.predict(obs, deterministic=True)
+            action, memory = model.predict(
+                obs, state=memory, episode_start=first, deterministic=True
+            )
             latency.append(time.perf_counter() - start)
+            first = np.zeros(1, dtype=bool)
             obs, _, terminated, truncated, info = env.step(action)
             done = terminated or truncated
         metrics = info["episode_metrics"]
         rows.append(
             {
                 "run": Path(run).name, "algo": record["algo"], "mode": record["mode"],
-                "train_seed": record["seed"], "suite": suite, "eval_seed": seed,
+                "train_seed": record["seed"], "suite": suite, "sensor": sensor,
+                "eval_seed": seed,
                 **{k: float(metrics[k]) for k in METRICS},
                 "latency_ms": 1000.0 * float(np.median(latency)),
             }
@@ -73,7 +88,7 @@ def bootstrap_ci(values, samples=5000, seed=0):
 
 def summarise(rows):
     """Mean and interval of every metric for one run on one suite."""
-    out = {k: rows[0][k] for k in ("run", "algo", "mode", "train_seed", "suite")}
+    out = {k: rows[0][k] for k in ("run", "algo", "mode", "train_seed", "suite", "sensor")}
     out["episodes"] = len(rows)
     for key in METRICS:
         values = [row[key] for row in rows]
@@ -92,7 +107,7 @@ def aggregate(rows, samples=2000):
     spread between seeds and between episodes. With few seeds it is only a rough guide.
     """
     seeds = sorted({row["train_seed"] for row in rows})
-    out = {k: rows[0][k] for k in ("algo", "mode", "suite")}
+    out = {k: rows[0][k] for k in ("algo", "mode", "suite", "sensor")}
     out = {"variant": variant_name(rows[0]["run"]), **out, "seeds": len(seeds)}
     rng = np.random.default_rng(0)
     groups = [[row for row in rows if row["train_seed"] == seed] for seed in seeds]
@@ -130,12 +145,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("runs", nargs="+", type=Path)
     parser.add_argument("--suites", nargs="+", choices=SUITES, default=["C0", "C1", "C2"])
+    parser.add_argument("--sensors", nargs="+", choices=SENSORS, default=["nominal"])
     parser.add_argument("--episodes", type=int, default=200)
     parser.add_argument("--workers", type=int, default=3)
     parser.add_argument("--out", type=Path, default=ROOT / "runs" / "evaluation")
     args = parser.parse_args()
 
-    jobs = [(run, suite, args.episodes) for run in args.runs for suite in args.suites]
+    jobs = [
+        (run, suite, args.episodes, sensor)
+        for run in args.runs for suite in args.suites for sensor in args.sensors
+    ]
     with ProcessPoolExecutor(min(args.workers, len(jobs))) as pool:
         results = list(pool.map(evaluate, *zip(*jobs)))
     args.out.mkdir(parents=True, exist_ok=True)
@@ -144,11 +163,12 @@ def main():
     write_csv(args.out / "summary.csv", table)
     groups = {}
     for rows in results:
-        groups.setdefault((variant_name(rows[0]["run"]), rows[0]["suite"]), []).extend(rows)
+        key = (variant_name(rows[0]["run"]), rows[0]["suite"], rows[0]["sensor"])
+        groups.setdefault(key, []).extend(rows)
     write_csv(args.out / "by_variant.csv", [aggregate(rows) for rows in groups.values()])
     for row in table:
         print(
-            f"{row['run']:22s} {row['suite']:16s} success {row['success']:.3f} "
+            f"{row['run']:22s} {row['suite']:16s} {row['sensor']:9s} success {row['success']:.3f} "
             f"[{row['success_low']:.3f}, {row['success_high']:.3f}]  "
             f"collision {row['collision']:.3f}  timeout {row['timeout']:.3f}"
         )
