@@ -275,7 +275,7 @@ def test_discrete_wrapper():
         env.reset(seed=0)
         env.step(i)
         np.testing.assert_allclose(env.unwrapped.prev_action, row, atol=1e-6)
-        np.testing.assert_allclose(env.unwrapped.cmd, [0.6, 0.0, row[2]], atol=1e-6)
+        np.testing.assert_allclose(env.unwrapped.cmd, [0.5, 0.0, row[2]], atol=1e-6)
 
 
 def test_diff_drive_wrapper():

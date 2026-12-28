@@ -4,14 +4,16 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
-# Placeholder table of normalised (vx, vy, wz) actions. Check it against the
-# action set of the baseline paper before reporting results.
+# Normalised (vx, vy, wz) actions adapted from the DDRL baseline in Zhu and
+# Hayashibe (2023): constant forward speed and five turn rates. Their code uses
+# 0.1 m/s, half of the robot's maximum, and 0, 45 and 90 deg/s to each side. Both
+# are scaled here to the limits of this robot.
 DEFAULT_ACTION_TABLE = (
-    (0.6, 0.0, 1.0),
-    (0.6, 0.0, 0.5),
-    (0.6, 0.0, 0.0),
-    (0.6, 0.0, -0.5),
-    (0.6, 0.0, -1.0),
+    (0.5, 0.0, 1.0),
+    (0.5, 0.0, 0.5),
+    (0.5, 0.0, 0.0),
+    (0.5, 0.0, -0.5),
+    (0.5, 0.0, -1.0),
 )
 
 

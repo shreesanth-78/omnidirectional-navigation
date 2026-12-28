@@ -30,7 +30,7 @@ LiDAR (36) + predicted (108) + goal (3) + velocity (3) + previous action (3) = 1
 
 | # | Row | Definition |
 |---|---|---|
-| 1 | DQN | Paper 1 baseline, discrete actions |
+| 1 | DQN | discrete actions, adapted from the DDRL comparison baseline in Paper 1 (not the paper's proposed method) |
 | 2 | PPO (v, w) | Paper 2 baseline, differential-drive style, no sideways motion, no reverse |
 | 3 | PPO (vx, vy, wz) | omnidirectional PPO with shaping and curriculum |
 | 4 | +GRU | row 3 plus recurrent memory |
@@ -78,7 +78,7 @@ configs/               yaml overrides
 ### Actions
 
 - Native action: Box(-1, 1, shape (3,), float32). Scaling is piecewise so that 0 means standstill: cmd = a * hi for a >= 0 and cmd = -a * lo for a < 0. Actions are clipped to [-1, 1] before scaling.
-- Paper 1 baseline (DQN): `DiscreteActionWrapper` with a configurable table of 5 normalised actions. Default: vx = 0.6 fixed, vy = 0, wz in {+1, +0.5, 0, -0.5, -1}. NOTE: verify the real action set against the Zhu and Hayashibe paper before the review, the table is only a placeholder.
+- Paper 1 baseline (DQN): `DiscreteActionWrapper` with a configurable table of 5 normalised actions. Default: vx = 0.5 fixed, vy = 0, wz in {+1, +0.5, 0, -0.5, -1}. Checked against Zhu and Hayashibe (2023) and their published code: this is their DDRL baseline (constant 0.1 m/s, turn rates 0, ±45 and ±90 deg/s) scaled to our limits. Their proposed method instead picks one of five forward speeds and steers toward planned waypoints, which needs a map and a planner.
 - Paper 2 baseline (differential drive): `DiffDriveWrapper` with Box(-1, 1, (2,)). v = (a0 + 1)/2 of the vx maximum, vy = 0, no reverse, any forward command below 0.3 m/s is set to zero, wz = a1.
 - `env.step(action)` returns `(obs, reward, terminated, truncated, info)`. `terminated` is success or collision, `truncated` is timeout. Precedence if several happen on one step: collision, then success, then timeout.
 - `info` always contains: `success`, `collision`, `timeout`, `clearance`, `dist_goal`, `cmd`, `reward_terms` (dict), `robot_pose` (x, y, yaw), `goal`, `gt_obstacles` (N rows of x, y, vx, vy, radius, odometry frame). On the last step it also contains `episode_metrics`: success, collision, timeout, steps, time, path_len, mean_jerk, min_clearance, return.
