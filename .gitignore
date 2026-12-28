@@ -1,0 +1,8 @@
+omni_nav/
+__pycache__/
+*.pyc
+runs/
+checkpoints/
+.env
+.claude/
+CLAUDE.md
