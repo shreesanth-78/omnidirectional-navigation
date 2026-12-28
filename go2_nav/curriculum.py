@@ -52,6 +52,12 @@ GATES = (
 )
 
 
+def curriculum_up_to(stage_name):
+    """Stages and gates that end at the given stage, which then never ends."""
+    last = [stage.name for stage in STAGES].index(stage_name)
+    return STAGES[: last + 1], GATES[:last] + (Gate(),)
+
+
 class CurriculumManager:
     """Decides when to move on to the next stage."""
 
@@ -62,7 +68,9 @@ class CurriculumManager:
         self.gates = gates
         self.index = 0
         self.steps = 0
+        self.total_steps = 0
         self.results = deque(maxlen=window)
+        self.promotions = []
 
     @property
     def stage(self):
@@ -80,11 +88,16 @@ class CurriculumManager:
     def advance(self, n_steps):
         """Add environment steps and return True if the stage changed."""
         self.steps += n_steps
+        self.total_steps += n_steps
         gate = self.gates[self.index]
         if gate.max_steps is None:
             return False
-        if self.steps < gate.max_steps and not self._passed(gate):
+        passed = self._passed(gate)
+        if self.steps < gate.max_steps and not passed:
             return False
+        self.promotions.append(
+            {"stage": self.stage.name, "total_steps": self.total_steps, "gate_passed": passed}
+        )
         self.index += 1
         self.steps = 0
         self.results.clear()
