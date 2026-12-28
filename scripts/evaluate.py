@@ -1,0 +1,120 @@
+"""Evaluate trained policies on fixed seeds and write csv tables.
+
+Example: python scripts/evaluate.py runs/ppo_diff_seed0 --suites C1 C2 --out docs/results/phase_02
+"""
+
+import argparse
+import csv
+import json
+import sys
+import time
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from go2_nav.config import EnvCfg, apply_overrides  # noqa: E402
+from go2_nav.curriculum import EVAL_SEED_START, SUITES  # noqa: E402
+from go2_nav.wrappers import make_env  # noqa: E402
+
+METRICS = (
+    "success", "collision", "timeout", "min_clearance", "path_len", "time", "mean_jerk", "return",
+)
+
+
+def load_run(run):
+    """Return the model and the training record of a run folder."""
+    import torch
+    from stable_baselines3 import DQN, PPO
+
+    torch.set_num_threads(1)
+    record = json.loads((Path(run) / "config.json").read_text(encoding="utf-8"))
+    model = {"dqn": DQN, "ppo": PPO}[record["algo"]].load(Path(run) / "model", device="cpu")
+    return model, record
+
+
+def evaluate(run, suite, episodes):
+    """Run the deterministic policy and return one row per episode."""
+    model, record = load_run(run)
+    env = make_env(record["mode"], apply_overrides(EnvCfg(), record["env"]), SUITES[suite])
+    rows = []
+    for i in range(episodes):
+        seed = EVAL_SEED_START + i
+        obs, _ = env.reset(seed=seed)
+        latency, done = [], False
+        while not done:
+            start = time.perf_counter()
+            action, _ = model.predict(obs, deterministic=True)
+            latency.append(time.perf_counter() - start)
+            obs, _, terminated, truncated, info = env.step(action)
+            done = terminated or truncated
+        metrics = info["episode_metrics"]
+        rows.append(
+            {
+                "run": Path(run).name, "algo": record["algo"], "mode": record["mode"],
+                "train_seed": record["seed"], "suite": suite, "eval_seed": seed,
+                **{k: float(metrics[k]) for k in METRICS},
+                "latency_ms": 1000.0 * float(np.median(latency)),
+            }
+        )
+    return rows
+
+
+def bootstrap_ci(values, samples=5000, seed=0):
+    """95% percentile interval of the mean over episodes."""
+    values = np.asarray(values, dtype=float)
+    index = np.random.default_rng(seed).integers(len(values), size=(samples, len(values)))
+    return np.percentile(values[index].mean(axis=1), [2.5, 97.5])
+
+
+def summarise(rows):
+    """Mean and interval of every metric for one run on one suite."""
+    out = {k: rows[0][k] for k in ("run", "algo", "mode", "train_seed", "suite")}
+    out["episodes"] = len(rows)
+    for key in METRICS:
+        values = [row[key] for row in rows]
+        low, high = bootstrap_ci(values)
+        out[key], out[f"{key}_low"], out[f"{key}_high"] = np.mean(values), low, high
+    clearances = np.sort([row["min_clearance"] for row in rows])
+    out["worst10_clearance"] = clearances[: max(1, len(rows) // 10)].mean()
+    out["latency_ms"] = np.median([row["latency_ms"] for row in rows])
+    return out
+
+
+def write_csv(path, rows):
+    with open(path, "w", newline="", encoding="utf-8") as file:
+        writer = csv.DictWriter(file, rows[0].keys())
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({k: round(v, 4) if isinstance(v, float) else v for k, v in row.items()})
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("runs", nargs="+", type=Path)
+    parser.add_argument("--suites", nargs="+", choices=SUITES, default=["C0", "C1", "C2"])
+    parser.add_argument("--episodes", type=int, default=200)
+    parser.add_argument("--workers", type=int, default=3)
+    parser.add_argument("--out", type=Path, default=ROOT / "runs" / "evaluation")
+    args = parser.parse_args()
+
+    jobs = [(run, suite, args.episodes) for run in args.runs for suite in args.suites]
+    with ProcessPoolExecutor(min(args.workers, len(jobs))) as pool:
+        results = list(pool.map(evaluate, *zip(*jobs)))
+    args.out.mkdir(parents=True, exist_ok=True)
+    write_csv(args.out / "episodes.csv", [row for rows in results for row in rows])
+    table = [summarise(rows) for rows in results]
+    write_csv(args.out / "summary.csv", table)
+    for row in table:
+        print(
+            f"{row['run']:22s} {row['suite']:16s} success {row['success']:.3f} "
+            f"[{row['success_low']:.3f}, {row['success_high']:.3f}]  "
+            f"collision {row['collision']:.3f}  timeout {row['timeout']:.3f}"
+        )
+
+
+if __name__ == "__main__":
+    main()

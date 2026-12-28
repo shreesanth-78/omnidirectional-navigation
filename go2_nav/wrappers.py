@@ -44,3 +44,17 @@ class DiffDriveWrapper(gym.ActionWrapper):
         if forward * self.vx_max < self.min_forward:
             forward = 0.0
         return np.array([forward, 0.0, a[1]], dtype=np.float32)
+
+
+ACTION_MODES = {
+    "omni": lambda env: env,
+    "diff": DiffDriveWrapper,
+    "discrete": DiscreteActionWrapper,
+}
+
+
+def make_env(mode, cfg=None, stage=None):
+    """Create the environment with the action interface of a results row."""
+    from .envs import Go2Nav2DEnv
+
+    return ACTION_MODES[mode](Go2Nav2DEnv(cfg, stage))
