@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from evaluate import bootstrap_ci, evaluate, summarise, write_csv  # noqa: E402
 from train import train  # noqa: E402
 
+from go2_nav.config import EnvCfg, apply_overrides  # noqa: E402
 from go2_nav.curriculum import EVAL_SEED_START, curriculum_up_to  # noqa: E402
 
 SHORT = {
@@ -40,6 +41,38 @@ def test_training_and_evaluation_are_reproducible(tmp_path, algo, mode):
     row = next(csv.DictReader(open(tmp_path / "summary.csv")))
     total = sum(float(row[k]) for k in ("success", "collision", "timeout"))
     assert total == pytest.approx(1.0, abs=1e-3)
+
+
+def test_resumed_run_equals_uninterrupted_run(tmp_path):
+    def run(name, **kwargs):
+        return train(
+            "ppo", "omni", 5, 4096, tmp_path / name, "C4", hyperparameters=SHORT["ppo"],
+            checkpoint_every=2500, **kwargs,
+        )
+
+    whole = run("whole")
+    run("cut")
+    for name in ("model.zip", "training.json"):
+        (tmp_path / "cut" / name).unlink()
+    resumed = run("cut", resume=True)
+    summary = json.loads((tmp_path / "cut" / "training.json").read_text())
+    assert 0 < summary["resumed_from_step"] < 4096
+    assert resumed.num_timesteps == whole.num_timesteps
+    for a, b in zip(whole.policy.parameters(), resumed.policy.parameters()):
+        assert (a == b).all()
+    logs = [(tmp_path / name / "episodes.csv").read_text() for name in ("whole", "cut")]
+    assert logs[0] == logs[1]
+    with pytest.raises(ValueError):
+        run("cut", resume=True, curriculum=False)
+
+
+def test_ablation_switches(tmp_path):
+    cfg = apply_overrides(EnvCfg(), {"reward": {"k_phi": 0.0}})
+    train("ppo", "omni", 0, 1024, tmp_path, "C4", cfg, SHORT["ppo"], curriculum=False)
+    record = json.loads((tmp_path / "config.json").read_text())
+    assert record["shaping"] is False and record["curriculum"] is False
+    stages = {row["stage"] for row in csv.DictReader(open(tmp_path / "episodes.csv"))}
+    assert stages <= {"C4"}
 
 
 def test_training_seed_cannot_be_an_evaluation_seed(tmp_path):

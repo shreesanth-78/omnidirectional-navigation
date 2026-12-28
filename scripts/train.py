@@ -1,12 +1,18 @@
 """Train a navigation policy with the curriculum.
 
 Example: python scripts/train.py --algo ppo --mode diff --seed 0 --steps 1500000
+PPO runs write a checkpoint regularly. Add --resume to continue an interrupted run,
+which gives the same model as a run without the interruption.
 """
 
 import argparse
 import csv
 import dataclasses
+import io
 import json
+import os
+import pickle
+import random
 import subprocess
 import sys
 import time
@@ -15,20 +21,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+import numpy as np  # noqa: E402
 import torch  # noqa: E402
 from stable_baselines3 import DQN, PPO  # noqa: E402
 from stable_baselines3.common.callbacks import BaseCallback, CallbackList  # noqa: E402
 from stable_baselines3.common.logger import configure  # noqa: E402
 from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor  # noqa: E402
 
-from go2_nav.config import EnvCfg, load_env_cfg  # noqa: E402
+from go2_nav.config import EnvCfg, apply_overrides, load_env_cfg  # noqa: E402
 from go2_nav.curriculum import (  # noqa: E402
-    EVAL_SEED_START, STAGES, CurriculumCallback, CurriculumManager, curriculum_up_to,
+    EVAL_SEED_START, STAGES, CurriculumCallback, CurriculumManager, Gate, curriculum_up_to,
 )
 from go2_nav.wrappers import ACTION_MODES, make_env  # noqa: E402
 
 N_ENVS = 8
 NETWORK = [256, 256]
+CHECKPOINT_EVERY = 100_000
 ALGORITHMS = {"dqn": DQN, "ppo": PPO}
 HYPERPARAMETERS = {
     "dqn": dict(
@@ -50,14 +58,22 @@ class EpisodeLog(BaseCallback):
 
     FIELDS = ("total_steps", "stage", "success", "collision", "timeout", "steps", "return")
 
-    def __init__(self, path):
+    def __init__(self, path, keep_bytes=0):
         super().__init__()
         self.path = path
+        self.keep_bytes = keep_bytes
 
     def _on_training_start(self):
-        self.file = open(self.path, "w", newline="", encoding="utf-8")
+        """Start a new file, or drop the rows written after the checkpoint."""
+        self.file = open(self.path, "a", newline="", encoding="utf-8")
+        self.file.truncate(self.keep_bytes)
         self.writer = csv.writer(self.file)
-        self.writer.writerow(self.FIELDS)
+        if not self.keep_bytes:
+            self.writer.writerow(self.FIELDS)
+
+    def size(self):
+        self.file.flush()
+        return os.path.getsize(self.path)
 
     def _on_step(self):
         for done, info in zip(self.locals["dones"], self.locals["infos"]):
@@ -74,6 +90,44 @@ class EpisodeLog(BaseCallback):
         self.file.close()
 
 
+class Checkpoint(BaseCallback):
+    """Save everything needed to continue an on-policy run exactly.
+
+    The state is taken between two rollouts, when the rollout buffer is empty.
+    """
+
+    def __init__(self, path, every, manager, episode_log):
+        super().__init__()
+        self.path = path
+        self.every = every
+        self.manager = manager
+        self.episode_log = episode_log
+
+    def _on_training_start(self):
+        self.last = self.num_timesteps
+
+    def _on_step(self):
+        return True
+
+    def _on_rollout_start(self):
+        if self.num_timesteps - self.last < self.every:
+            return
+        self.last = self.num_timesteps
+        model = io.BytesIO()
+        self.model.save(model)
+        state = {
+            "model": model.getvalue(),
+            "env": pickle.dumps(self.training_env.unwrapped.envs),
+            "monitor": (self.training_env.episode_returns, self.training_env.episode_lengths),
+            "manager": self.manager,
+            "episode_log_bytes": self.episode_log.size(),
+            "random": (random.getstate(), np.random.get_state(), torch.get_rng_state()),
+        }
+        partial = self.path.with_suffix(".partial")
+        partial.write_bytes(pickle.dumps(state))
+        os.replace(partial, self.path)
+
+
 def git_state():
     def git(*args):
         return subprocess.run(
@@ -83,33 +137,78 @@ def git_state():
     return {"commit": git("rev-parse", "HEAD"), "uncommitted_changes": bool(git("status", "--porcelain"))}
 
 
-def train(algo, mode, seed, steps, out, last_stage="C2", cfg=None, hyperparameters=None):
-    """Train one policy, save it with its settings and return the model."""
+def make_vec_env(mode, cfg, stage):
+    return VecMonitor(DummyVecEnv([lambda: make_env(mode, cfg, stage)] * N_ENVS))
+
+
+def train(algo, mode, seed, steps, out, last_stage="C2", cfg=None, hyperparameters=None,
+          curriculum=True, resume=False, checkpoint_every=CHECKPOINT_EVERY):
+    """Train one policy, save it with its settings and return the model.
+
+    Without the curriculum the whole run uses the last stage.
+    """
     if not 0 <= seed < EVAL_SEED_START - N_ENVS:
         raise ValueError("The training seed overlaps the evaluation seeds")
     cfg = cfg or EnvCfg()
     settings = {**HYPERPARAMETERS[algo], "gamma": cfg.reward.gamma, **(hyperparameters or {})}
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
+    checkpoint_path = out / "checkpoint.pkl"
     record = {
         "algo": algo, "mode": mode, "seed": seed, "steps": steps, "last_stage": last_stage,
+        "curriculum": curriculum, "shaping": cfg.reward.k_phi != 0.0,
         "n_envs": N_ENVS, "hyperparameters": settings, "env": dataclasses.asdict(cfg),
         "git": git_state(), "torch": torch.__version__,
     }
+    record = json.loads(json.dumps(record))
+    resume = resume and checkpoint_path.exists()
+    if resume:
+        old = json.loads((out / "config.json").read_text(encoding="utf-8"))
+        changed = [k for k in record if k != "git" and record[k] != old.get(k)]
+        if changed:
+            raise ValueError(f"Cannot resume, settings differ: {changed}")
+        old.setdefault("resumed_at_git", []).append(record["git"])
+        record = old
     (out / "config.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
 
     torch.set_num_threads(2)
-    env = VecMonitor(DummyVecEnv([lambda: make_env(mode, cfg)] * N_ENVS))
-    model = ALGORITHMS[algo]("MlpPolicy", env, seed=seed, device="cpu", **settings)
-    model.set_logger(configure(str(out), ["csv", "tensorboard"]))
-    manager = CurriculumManager(*curriculum_up_to(last_stage))
-    start = time.time()
+    stages, gates = curriculum_up_to(last_stage)
+    if not curriculum:
+        stages, gates = stages[-1:], (Gate(),)
+    env = make_vec_env(mode, cfg, stages[0])
+    if resume:
+        # The checkpoint is a pickle written by this script. Never load one from elsewhere.
+        state = pickle.loads(checkpoint_path.read_bytes())
+        env.unwrapped.envs = pickle.loads(state["env"])
+        model = ALGORITHMS[algo].load(
+            io.BytesIO(state["model"]), env=env, device="cpu", force_reset=False
+        )
+        manager = state["manager"]
+        log = EpisodeLog(out / "episodes.csv", state["episode_log_bytes"])
+        log_dir = out / f"resumed_{model.num_timesteps}"
+    else:
+        model = ALGORITHMS[algo]("MlpPolicy", env, seed=seed, device="cpu", **settings)
+        manager = CurriculumManager(stages, gates)
+        log = EpisodeLog(out / "episodes.csv")
+        log_dir = out
+    model.set_logger(configure(str(log_dir), ["csv", "tensorboard"]))
+    callbacks = [CurriculumCallback(manager), log]
+    if algo == "ppo":
+        callbacks.append(Checkpoint(checkpoint_path, checkpoint_every, manager, log))
+    if resume:
+        env.episode_returns, env.episode_lengths = state["monitor"]
+        python_state, numpy_state, torch_state = state["random"]
+        random.setstate(python_state)
+        np.random.set_state(numpy_state)
+        torch.set_rng_state(torch_state)
+    start, first_step = time.time(), model.num_timesteps
     model.learn(
-        steps, callback=CallbackList([CurriculumCallback(manager), EpisodeLog(out / "episodes.csv")])
+        steps - first_step, callback=CallbackList(callbacks), reset_num_timesteps=not resume
     )
     model.save(out / "model")
     summary = {
         "seconds": round(time.time() - start, 1),
+        "resumed_from_step": first_step,
         "final_stage": manager.stage.name,
         "promotions": manager.promotions,
     }
@@ -125,12 +224,20 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--steps", type=int, default=1_500_000)
     parser.add_argument("--last-stage", choices=[s.name for s in STAGES], default="C2")
+    parser.add_argument("--no-curriculum", action="store_true", help="train on the last stage only")
+    parser.add_argument("--no-shaping", action="store_true", help="remove the shaping reward")
+    parser.add_argument("--resume", action="store_true", help="continue from the checkpoint, if any")
     parser.add_argument("--config", type=Path, help="yaml file with environment overrides")
     parser.add_argument("--out", type=Path, help="default: runs/<algo>_<mode>_seed<seed>")
     args = parser.parse_args()
     out = args.out or ROOT / "runs" / f"{args.algo}_{args.mode}_seed{args.seed}"
-    cfg = load_env_cfg(args.config) if args.config else None
-    train(args.algo, args.mode, args.seed, args.steps, out, args.last_stage, cfg)
+    cfg = load_env_cfg(args.config) if args.config else EnvCfg()
+    if args.no_shaping:
+        cfg = apply_overrides(cfg, {"reward": {"k_phi": 0.0}})
+    train(
+        args.algo, args.mode, args.seed, args.steps, out, args.last_stage, cfg,
+        curriculum=not args.no_curriculum, resume=args.resume,
+    )
     print((out / "training.json").read_text(encoding="utf-8"))
 
 
