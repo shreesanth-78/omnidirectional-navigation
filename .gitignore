@@ -6,3 +6,4 @@ checkpoints/
 .env
 .claude/
 CLAUDE.md
+.vscode/
