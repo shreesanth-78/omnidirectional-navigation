@@ -1,0 +1,9 @@
+# Only values that differ from go2_nav/config.py need to be listed.
+# Nested groups: limits, lidar, reward, stage.
+max_steps: 400
+lidar:
+  noise: true
+  blind_deg: 0.0
+  delay: 0
+reward:
+  zero_terminal_potential: false
