@@ -1,0 +1,46 @@
+"""Action wrappers for the two baselines."""
+
+import gymnasium as gym
+import numpy as np
+from gymnasium import spaces
+
+# Placeholder table of normalised (vx, vy, wz) actions. Check it against the
+# action set of the baseline paper before reporting results.
+DEFAULT_ACTION_TABLE = (
+    (0.6, 0.0, 1.0),
+    (0.6, 0.0, 0.5),
+    (0.6, 0.0, 0.0),
+    (0.6, 0.0, -0.5),
+    (0.6, 0.0, -1.0),
+)
+
+
+class DiscreteActionWrapper(gym.ActionWrapper):
+    """Choose one of a fixed table of normalised actions (DQN baseline)."""
+
+    def __init__(self, env, table=DEFAULT_ACTION_TABLE):
+        super().__init__(env)
+        self.table = np.array(table, dtype=np.float32)
+        if self.table.ndim != 2 or self.table.shape[1] != 3:
+            raise ValueError("The action table needs three columns")
+        self.action_space = spaces.Discrete(len(self.table))
+
+    def action(self, action):
+        return self.table[int(action)].copy()
+
+
+class DiffDriveWrapper(gym.ActionWrapper):
+    """Forward speed and turn rate only, without sideways or reverse motion."""
+
+    def __init__(self, env, min_forward=0.3):
+        super().__init__(env)
+        self.action_space = spaces.Box(-1.0, 1.0, (2,), np.float32)
+        self.vx_max = env.unwrapped.cfg.limits.high[0]
+        self.min_forward = min_forward
+
+    def action(self, action):
+        a = np.clip(action, -1.0, 1.0)
+        forward = 0.5 * (a[0] + 1.0)
+        if forward * self.vx_max < self.min_forward:
+            forward = 0.0
+        return np.array([forward, 0.0, a[1]], dtype=np.float32)

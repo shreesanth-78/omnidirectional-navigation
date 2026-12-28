@@ -1,6 +1,6 @@
 # Learning Omnidirectional Navigation for the Unitree Go2 in Dynamic Environments
 
-This project trains a reinforcement learning policy that steers a Unitree Go2 robot to a goal among moving obstacles. A high-level PPO policy reads noisy 2D LiDAR, the goal position, the current velocity and predicted obstacle motion, and outputs continuous body-frame velocity commands (vx, vy, wz). A safety shield trims unsafe commands before a frozen, pre-trained locomotion controller turns them into joint targets. The components are planned and evaluated step by step against DQN and differential-drive PPO baselines. See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) for the full plan. Currently only the setup phase is complete.
+This project trains a reinforcement learning policy that steers a Unitree Go2 robot to a goal among moving obstacles. A high-level PPO policy reads noisy 2D LiDAR, the goal position, the current velocity and predicted obstacle motion, and outputs continuous body-frame velocity commands (vx, vy, wz). A safety shield trims unsafe commands before a frozen, pre-trained locomotion controller turns them into joint targets. The components are planned and evaluated step by step against DQN and differential-drive PPO baselines. See [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md) for the full plan. Phases 0 (setup) and 1 (simulator) are complete; see [docs/env_notes.md](docs/env_notes.md) for the simulator notes.
 
 ## Install
 
