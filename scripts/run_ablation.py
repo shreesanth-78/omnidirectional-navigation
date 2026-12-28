@@ -22,7 +22,7 @@ PHASES = {
         "neither": ["--algo", "ppo", "--no-shaping", "--no-curriculum"],
     },
     "phase_04": {
-        "lstm": ["--algo", "recurrent_ppo"],
+        "lstm": ["--algo", "recurrent_ppo", "--device", "cuda"],
         "stack10": ["--algo", "ppo", "--frames", "10"],
     },
 }

@@ -33,13 +33,14 @@ from go2_nav.config import EnvCfg, apply_overrides, load_env_cfg  # noqa: E402
 from go2_nav.curriculum import (  # noqa: E402
     EVAL_SEED_START, STAGES, CurriculumCallback, CurriculumManager, Gate, curriculum_up_to,
 )
+from go2_nav.policies import FastLstmPolicy  # noqa: E402
 from go2_nav.wrappers import ACTION_MODES, make_env  # noqa: E402
 
 N_ENVS = 8
 NETWORK = [256, 256]
 CHECKPOINT_EVERY = 100_000
 ALGORITHMS = {"dqn": DQN, "ppo": PPO, "recurrent_ppo": RecurrentPPO}
-POLICIES = {"dqn": "MlpPolicy", "ppo": "MlpPolicy", "recurrent_ppo": "MlpLstmPolicy"}
+POLICIES = {"dqn": "MlpPolicy", "ppo": "MlpPolicy", "recurrent_ppo": FastLstmPolicy}
 HYPERPARAMETERS = {
     "dqn": dict(
         learning_rate=3e-4, buffer_size=200_000, learning_starts=10_000, batch_size=128,
@@ -130,6 +131,7 @@ class Checkpoint(BaseCallback):
             "episode_log_bytes": self.episode_log.size(),
             "lstm": getattr(self.model, "_last_lstm_states", None),
             "random": (random.getstate(), np.random.get_state(), torch.get_rng_state()),
+            "random_gpu": torch.cuda.get_rng_state() if self.model.device.type == "cuda" else None,
         }
         partial = self.path.with_suffix(".partial")
         partial.write_bytes(pickle.dumps(state))
@@ -150,7 +152,8 @@ def make_vec_env(mode, cfg, stage, frames):
 
 
 def train(algo, mode, seed, steps, out, last_stage="C2", cfg=None, hyperparameters=None,
-          curriculum=True, resume=False, checkpoint_every=CHECKPOINT_EVERY, frames=1):
+          curriculum=True, resume=False, checkpoint_every=CHECKPOINT_EVERY, frames=1,
+          device="cpu"):
     """Train one policy, save it with its settings and return the model.
 
     Without the curriculum the whole run uses the last stage.
@@ -165,7 +168,8 @@ def train(algo, mode, seed, steps, out, last_stage="C2", cfg=None, hyperparamete
     record = {
         "algo": algo, "mode": mode, "frames": frames, "seed": seed, "steps": steps, "last_stage": last_stage,
         "curriculum": curriculum, "shaping": cfg.reward.k_phi != 0.0,
-        "n_envs": N_ENVS, "hyperparameters": settings, "env": dataclasses.asdict(cfg),
+        "n_envs": N_ENVS, "device": device, "hyperparameters": settings,
+        "env": dataclasses.asdict(cfg),
         "git": git_state(), "torch": torch.__version__,
     }
     record = json.loads(json.dumps(record))
@@ -189,13 +193,13 @@ def train(algo, mode, seed, steps, out, last_stage="C2", cfg=None, hyperparamete
         state = pickle.loads(checkpoint_path.read_bytes())
         env.unwrapped.envs = pickle.loads(state["env"])
         model = ALGORITHMS[algo].load(
-            io.BytesIO(state["model"]), env=env, device="cpu", force_reset=False
+            io.BytesIO(state["model"]), env=env, device=device, force_reset=False
         )
         manager = state["manager"]
         log = EpisodeLog(out / "episodes.csv", state["episode_log_bytes"])
         log_dir = out / f"resumed_{model.num_timesteps}"
     else:
-        model = ALGORITHMS[algo](POLICIES[algo], env, seed=seed, device="cpu", **settings)
+        model = ALGORITHMS[algo](POLICIES[algo], env, seed=seed, device=device, **settings)
         manager = CurriculumManager(stages, gates)
         log = EpisodeLog(out / "episodes.csv")
         log_dir = out
@@ -211,6 +215,8 @@ def train(algo, mode, seed, steps, out, last_stage="C2", cfg=None, hyperparamete
         random.setstate(python_state)
         np.random.set_state(numpy_state)
         torch.set_rng_state(torch_state)
+        if state["random_gpu"] is not None:
+            torch.cuda.set_rng_state(state["random_gpu"])
     start, first_step = time.time(), model.num_timesteps
     model.learn(
         steps - first_step, callback=CallbackList(callbacks), reset_num_timesteps=not resume
@@ -234,6 +240,7 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--steps", type=int, default=1_500_000)
     parser.add_argument("--last-stage", choices=[s.name for s in STAGES], default="C2")
+    parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--frames", type=int, default=1, help="observations joined as input")
     parser.add_argument("--no-curriculum", action="store_true", help="train on the last stage only")
     parser.add_argument("--no-shaping", action="store_true", help="remove the shaping reward")
@@ -248,6 +255,7 @@ def main():
     train(
         args.algo, args.mode, args.seed, args.steps, out, args.last_stage, cfg,
         curriculum=not args.no_curriculum, resume=args.resume, frames=args.frames,
+        device=args.device,
     )
     print((out / "training.json").read_text(encoding="utf-8"))
 
