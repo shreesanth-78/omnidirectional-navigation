@@ -8,9 +8,10 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from evaluate import bootstrap_ci, evaluate, summarise, write_csv  # noqa: E402
+from evaluate import METRICS, aggregate, bootstrap_ci, evaluate, summarise, write_csv  # noqa: E402
 from train import train  # noqa: E402
 
+from go2_nav.config import EnvCfg, apply_overrides  # noqa: E402
 from go2_nav.curriculum import EVAL_SEED_START, curriculum_up_to  # noqa: E402
 
 SHORT = {
@@ -42,6 +43,38 @@ def test_training_and_evaluation_are_reproducible(tmp_path, algo, mode):
     assert total == pytest.approx(1.0, abs=1e-3)
 
 
+def test_resumed_run_equals_uninterrupted_run(tmp_path):
+    def run(name, **kwargs):
+        return train(
+            "ppo", "omni", 5, 4096, tmp_path / name, "C4", hyperparameters=SHORT["ppo"],
+            checkpoint_every=2500, **kwargs,
+        )
+
+    whole = run("whole")
+    run("cut")
+    for name in ("model.zip", "training.json"):
+        (tmp_path / "cut" / name).unlink()
+    resumed = run("cut", resume=True)
+    summary = json.loads((tmp_path / "cut" / "training.json").read_text())
+    assert 0 < summary["resumed_from_step"] < 4096
+    assert resumed.num_timesteps == whole.num_timesteps
+    for a, b in zip(whole.policy.parameters(), resumed.policy.parameters()):
+        assert (a == b).all()
+    logs = [(tmp_path / name / "episodes.csv").read_text() for name in ("whole", "cut")]
+    assert logs[0] == logs[1]
+    with pytest.raises(ValueError):
+        run("cut", resume=True, curriculum=False)
+
+
+def test_ablation_switches(tmp_path):
+    cfg = apply_overrides(EnvCfg(), {"reward": {"k_phi": 0.0}})
+    train("ppo", "omni", 0, 1024, tmp_path, "C4", cfg, SHORT["ppo"], curriculum=False)
+    record = json.loads((tmp_path / "config.json").read_text())
+    assert record["shaping"] is False and record["curriculum"] is False
+    stages = {row["stage"] for row in csv.DictReader(open(tmp_path / "episodes.csv"))}
+    assert stages <= {"C4"}
+
+
 def test_training_seed_cannot_be_an_evaluation_seed(tmp_path):
     with pytest.raises(ValueError):
         train("ppo", "diff", EVAL_SEED_START, 10, tmp_path)
@@ -51,6 +84,24 @@ def test_bootstrap_interval_contains_mean():
     values = np.random.default_rng(0).random(200)
     low, high = bootstrap_ci(values)
     assert low < values.mean() < high and high - low < 0.12
+
+
+def test_aggregate_averages_over_seeds():
+    rng = np.random.default_rng(0)
+    rows = [
+        {
+            "run": f"full_seed{seed}", "algo": "ppo", "mode": "omni", "suite": "C4",
+            "train_seed": seed, "latency_ms": 1.0,
+            **{k: float(rng.random() < rate) for k in METRICS},
+        }
+        for seed, rate in enumerate((0.2, 0.5, 0.8))
+        for _ in range(100)
+    ]
+    out = aggregate(rows, samples=300)
+    assert out["variant"] == "full" and out["seeds"] == 3
+    assert out["success"] == pytest.approx(np.mean([row["success"] for row in rows]))
+    assert out["success_low"] < 0.4 and out["success_high"] > 0.6
+    assert out["success_seed_min"] < 0.35 and out["success_seed_max"] > 0.65
 
 
 def test_last_stage_has_no_gate():
