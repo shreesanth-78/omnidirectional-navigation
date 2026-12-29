@@ -2,7 +2,8 @@
 
 A robot dog has to reach a goal while people and objects move around it. This project trains
 a neural network that steers the robot safely through that traffic, and measures which
-ingredients really help.
+ingredients really help. The result is a
+[prediction-aware safe navigation framework](#2-the-proposed-framework) for quadruped robots.
 
 **Current result:** in dense traffic with 8 to 12 moving obstacles the robot reaches its goal
 in **94% of episodes**, up from 79% without the safety shield and motion prediction. All
@@ -17,15 +18,16 @@ it expects the obstacles to be in one second.*
 ## Contents
 
 1. [The basics](#1-the-basics)
-2. [How the system works](#2-how-the-system-works)
-3. [The method in depth](#3-the-method-in-depth)
-4. [Results](#4-results)
-5. [What we learned](#5-what-we-learned)
-6. [Limits](#6-limits)
-7. [Install and use](#7-install-and-use)
-8. [Project structure](#8-project-structure)
-9. [Project checklist](#9-project-checklist)
-10. [References](#10-references)
+2. [The proposed framework](#2-the-proposed-framework)
+3. [How the system works](#3-how-the-system-works)
+4. [The method in depth](#4-the-method-in-depth)
+5. [Results](#5-results)
+6. [What we learned](#6-what-we-learned)
+7. [Limits](#7-limits)
+8. [Install and use](#8-install-and-use)
+9. [Project structure](#9-project-structure)
+10. [Project checklist](#10-project-checklist)
+11. [References](#11-references)
 
 ## 1. The basics
 
@@ -60,7 +62,53 @@ has learned which movements work.
 | Seed | The starting number of the random generator. Several seeds show how much luck matters |
 | Shield | A safety filter that corrects dangerous commands |
 
-## 2. How the system works
+## 2. The proposed framework
+
+We propose a **prediction-aware safe navigation framework** for quadruped robots. It joins
+three abilities that are often treated separately:
+
+| Ability | Question it answers | How |
+|---|---|---|
+| Omnidirectional learning | How do I get to the goal? | a PPO policy that controls vx, vy and wz together |
+| Prediction | Where will the obstacles be? | a tracker and a predictor that look up to 1 second ahead |
+| Safety | Is this command safe? | a shield that corrects commands, during training as well as in use |
+
+What characterises the framework:
+
+1. **One picture of the present and the future.** Predicted obstacles are drawn into the same 36
+   directions as the LiDAR. The policy reads both in the same form, and the predictor can be
+   exchanged without changing the network.
+2. **The policy learns together with its shield.** The shield is active during training, each
+   correction costs reward, and the policy sees the command that was really executed.
+3. **Every part has to prove its value.** Parts are added one at a time and tested with the same
+   episodes. A part that does not help, such as the LSTM, is left out.
+
+### Next step: a shield that knows how sure it is
+
+The present shield reacts to where obstacles are **now**. In Phase 8 it will also use where they
+are expected to be, and keep more distance when the prediction is uncertain:
+
+```math
+n_i \cdot (v_x, v_y) \le \alpha\,\big(\hat{d}_i - r_{\text{safe}} - k\,\sigma_i\big)
+```
+
+Here $\hat{d}_i$ is the predicted distance in direction $i$, $\sigma_i$ is the uncertainty of that
+prediction and $k$ sets how careful the robot is. This is the main algorithmic idea that we
+want to contribute.
+
+### Status
+
+| Part | Status |
+|---|---|
+| Omnidirectional policy, shield in training, tracking and prediction | working in 2D simulation, 94% success in dense traffic |
+| Uncertainty-aware predictive shield | **planned, not built or tested yet** (Phase 8) |
+| Test with a walking Go2 in 3D simulation | planned (Phase 9) |
+
+The building blocks (PPO, control barrier functions, Kalman filter) are established methods, see
+the [references](#11-references). The proposal is the way they are combined and the predictive
+shield. A systematic comparison with related published work is still to be done.
+
+## 3. How the system works
 
 ![Architecture of the system](docs/figures/architecture.png)
 
@@ -101,9 +149,9 @@ Ten times per second:
 
 The last two test whether the robot copes with behaviour it has never seen.
 
-## 3. The method in depth
+## 4. The method in depth
 
-### 3.1 Observation and action
+### 4.1 Observation and action
 
 The navigation task is a partially observable decision process. The policy sees 153 numbers:
 
@@ -120,7 +168,7 @@ the arena. The action is a continuous command (vx, vy, wz). The network has two 
 of 256 units. The layout never changes between experiments. Versions without prediction see
 zeros in those slots, so they can be compared fairly.
 
-### 3.2 Reward
+### 4.2 Reward
 
 ```math
 r_t = r_{\text{goal}} + r_{\text{collision}} + r_{\text{timeout}} + \big[\gamma\,\Phi(s_{t+1}) - \Phi(s_t)\big] - c_{\text{clearance}} - 0.05\,\lVert a_t - a_{t-1}\rVert - 0.45\,\lVert u_{\text{safe}} - u_{\text{raw}}\rVert - 0.01
@@ -134,7 +182,7 @@ r_t = r_{\text{goal}} + r_{\text{collision}} + r_{\text{timeout}} + \big[\gamma\
 - **Smoothness.** A penalty for abrupt changes of the action.
 - **Shield.** A penalty when the shield has to correct the policy (from Phase 5).
 
-### 3.3 Curriculum
+### 4.3 Curriculum
 
 Training starts easy and gets harder when the robot is good enough. One in five episodes
 repeats an earlier stage, so that old skills are not forgotten.
@@ -147,7 +195,7 @@ repeats an earlier stage, so that old skills are not forgotten.
 | C3 | 5 to 8, medium | 0.3 to 1.0 | 80% |
 | C4 | 8 to 12, dense and fast | 0.3 to 1.5 | final stage |
 
-### 3.4 Learning algorithm
+### 4.4 Learning algorithm
 
 PPO collects experience with the current policy and improves it in small, limited steps, which
 makes training stable. Each run uses 3 million steps in 8 parallel environments, learning rate
@@ -155,14 +203,14 @@ makes training stable. Each run uses 3 million steps in 8 parallel environments,
 simpler baselines are included: a DQN with five fixed commands, and a PPO that can only drive
 forwards and turn.
 
-### 3.5 Memory
+### 4.5 Memory
 
 A policy that sees only the present could forget an obstacle that is hidden for a moment. We
 compared the plain policy with an LSTM, which is a network with memory, and with a stack of the
 last 10 observations. Neither helped, even with a blind area or delayed LiDAR. The plain policy
 was kept, with fixed limits that would bring the LSTM back if memory-related failures appear.
 
-### 3.6 Safety shield
+### 4.6 Safety shield
 
 The shield is based on control barrier functions. For each LiDAR sector $i$ with direction $n_i$
 and distance $d_i$, the speed toward it is limited:
@@ -176,7 +224,7 @@ little as possible until all 36 limits hold. The shield is active during trainin
 policy learns to work with it. It is a strong safeguard and not a guarantee, because it reacts
 to measured distances and does not yet know how obstacles move.
 
-### 3.7 Tracking and prediction
+### 4.7 Tracking and prediction
 
 1. **Detection.** Simulated detections with 5 cm noise and 5% misses. Hidden obstacles are not
    detected.
@@ -194,14 +242,14 @@ to measured distances and does not yet know how obstacles move.
 The predicted circles are drawn into the same 36 sectors as the LiDAR, so the policy sees
 "future LiDAR images".
 
-### 3.8 How we test
+### 4.8 How we test
 
 - 200 fixed episodes per policy and test, with seeds that are never used in training.
 - Three training seeds per version, and 95% intervals that cover seeds and episodes.
 - Extra tests with a 90 degree blind area behind the robot and with LiDAR that is 0.3 s old.
 - Every run stores its settings, seed and git commit. Results that did not help are reported too.
 
-## 4. Results
+## 5. Results
 
 ![Success rate of each version](docs/figures/results.png)
 
@@ -220,7 +268,7 @@ compared with the table above yet. That comparison is part of Phase 10.
 
 ![Prediction error](docs/figures/prediction_error.png)
 
-## 5. What we learned
+## 6. What we learned
 
 - **Learning needs guidance.** Without both shaping and curriculum the robot reaches the goal in
   only 13% of C4 episodes. Either one alone is enough.
@@ -234,7 +282,7 @@ compared with the table above yet. That comparison is part of Phase 10.
 - **Chasing obstacles remain unsolved.** About two thirds of these episodes end in a collision.
   Chasers can be faster than the robot and are never seen in training.
 
-## 6. Limits
+## 7. Limits
 
 - Everything is tested in a 2D simulation. The robot is a circle with a simple motion model.
 - Detections come from the true obstacle positions with added noise, not from the LiDAR scan. A
@@ -242,7 +290,7 @@ compared with the table above yet. That comparison is part of Phase 10.
 - The speed limits are assumed values until the Go2 walking controller is chosen.
 - Three training seeds per version. Small differences may be luck. Phase 10 uses at least five.
 
-## 7. Install and use
+## 8. Install and use
 
 You need Windows with Python 3.13. A graphics card is only needed for the LSTM. Run these
 commands in PowerShell from the project folder:
@@ -282,7 +330,7 @@ python scripts/make_figures.py
 
 Trained models are not in the repository. They will be published as a release in Phase 11.
 
-## 8. Project structure
+## 9. Project structure
 
 ```
 go2_nav/                 the simulator and all building blocks
@@ -304,7 +352,7 @@ configs/                 example settings
 docs/                    plan, results of each phase, figures and tables
 ```
 
-## 9. Project checklist
+## 10. Project checklist
 
 **Preparation**
 
@@ -322,7 +370,7 @@ docs/                    plan, results of each phase, figures and tables
 - [x] **Phase 5: safety shield.** Trained with the shield switched on ([results](docs/phase_05_results.md))
 - [x] **Phase 6: tracking and prediction.** Kalman tracker, constant velocity ([results](docs/phase_06_results.md))
 - [x] **Phase 7: learned predictor and oracle.** Fair comparison with constant velocity ([results](docs/phase_07_results.md))
-- [ ] **Phase 8: predictive shield.** The shield also uses predicted positions and their uncertainty
+- [ ] **Phase 8: predictive shield.** The shield also uses predicted positions and their uncertainty ([idea](#2-the-proposed-framework))
 
 **Validation and release**
 
@@ -333,7 +381,7 @@ docs/                    plan, results of each phase, figures and tables
 The full plan with the exit condition of each phase is in
 [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md).
 
-## 10. References
+## 11. References
 
 - K. Zhu, M. Hayashibe, IEEE Transactions on Industrial Electronics, 2023. The DQN actions are
   adapted from a comparison baseline in this paper.
