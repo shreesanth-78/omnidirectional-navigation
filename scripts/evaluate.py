@@ -20,7 +20,8 @@ sys.path.insert(0, str(ROOT))
 from go2_nav.config import EnvCfg, apply_overrides  # noqa: E402
 from go2_nav.curriculum import EVAL_SEED_START, SUITES  # noqa: E402
 from go2_nav.power import disable_power_throttling, keep_awake  # noqa: E402
-from go2_nav.tracking import visible  # noqa: E402
+from go2_nav.predictor import fingerprint  # noqa: E402
+from go2_nav.tracking import PREDICTORS, visible  # noqa: E402
 from go2_nav.wrappers import make_env  # noqa: E402
 
 # Sensor conditions, applied at evaluation only.
@@ -62,13 +63,17 @@ def hidden_collision(history, blind_deg, half_size):
     return any(seen[:-HIDDEN_STEPS]) and not all(seen[-HIDDEN_STEPS:])
 
 
-def evaluate(run, suite, episodes, sensor="nominal", shield="trained"):
+def evaluate(run, suite, episodes, sensor="nominal", shield="trained", prediction="trained"):
     """Run the deterministic policy and return one row per episode."""
     model, record = load_run(run)
     cfg = apply_overrides(EnvCfg(), record["env"])
     cfg = apply_overrides(cfg, {"lidar": SENSORS[sensor]})
     if shield != "trained":
         cfg = apply_overrides(cfg, {"shield": {"enabled": shield == "on"}})
+    if prediction != "trained":
+        cfg = apply_overrides(cfg, {"prediction": {"kind": prediction}})
+    if cfg.prediction.kind == "nn" and record.get("predictor", fingerprint()) != fingerprint():
+        raise ValueError(f"{run} was trained with other predictor weights")
     env = make_env(record["mode"], cfg, SUITES[suite], record.get("frames", 1))
     rows = []
     for i in range(episodes):
@@ -95,7 +100,7 @@ def evaluate(run, suite, episodes, sensor="nominal", shield="trained"):
                 "run": Path(run).name, "algo": record["algo"], "mode": record["mode"],
                 "train_seed": record["seed"], "suite": suite, "sensor": sensor,
                 "shield": "on" if cfg.shield.enabled else "off",
-                "eval_seed": seed,
+                "prediction": cfg.prediction.kind, "eval_seed": seed,
                 **{k: float(metrics[k]) for k in METRICS},
                 "latency_ms": 1000.0 * float(np.median(latency)),
             }
@@ -112,7 +117,7 @@ def bootstrap_ci(values, samples=5000, seed=0):
 
 def summarise(rows):
     """Mean and interval of every metric for one run on one suite."""
-    out = {k: rows[0][k] for k in ("run", "algo", "mode", "train_seed", "suite", "sensor", "shield")}
+    out = {k: rows[0][k] for k in ("run", "algo", "mode", "train_seed", "suite", "sensor", "shield", "prediction")}
     out["episodes"] = len(rows)
     for key in METRICS:
         values = [row[key] for row in rows]
@@ -131,7 +136,7 @@ def aggregate(rows, samples=2000):
     spread between seeds and between episodes. With few seeds it is only a rough guide.
     """
     seeds = sorted({row["train_seed"] for row in rows})
-    out = {k: rows[0][k] for k in ("algo", "mode", "suite", "sensor", "shield")}
+    out = {k: rows[0][k] for k in ("algo", "mode", "suite", "sensor", "shield", "prediction")}
     out = {"variant": variant_name(rows[0]["run"]), **out, "seeds": len(seeds)}
     rng = np.random.default_rng(0)
     groups = [[row for row in rows if row["train_seed"] == seed] for seed in seeds]
@@ -174,6 +179,10 @@ def main():
         "--shields", nargs="+", choices=("trained", "on", "off"), default=["trained"],
         help="shield during evaluation, default as in training",
     )
+    parser.add_argument(
+        "--predictions", nargs="+", choices=("trained", *PREDICTORS), default=["trained"],
+        help="predictor during evaluation, default as in training",
+    )
     parser.add_argument("--episodes", type=int, default=200)
     parser.add_argument("--workers", type=int, default=3)
     parser.add_argument("--out", type=Path, default=ROOT / "runs" / "evaluation")
@@ -181,9 +190,9 @@ def main():
     keep_awake()
 
     jobs = [
-        (run, suite, args.episodes, sensor, shield)
+        (run, suite, args.episodes, sensor, shield, prediction)
         for run in args.runs for suite in args.suites for sensor in args.sensors
-        for shield in args.shields
+        for shield in args.shields for prediction in args.predictions
     ]
     with ProcessPoolExecutor(
         min(args.workers, len(jobs)), initializer=disable_power_throttling
@@ -195,12 +204,12 @@ def main():
     write_csv(args.out / "summary.csv", table)
     groups = {}
     for rows in results:
-        key = (variant_name(rows[0]["run"]), *(rows[0][k] for k in ("suite", "sensor", "shield")))
+        key = (variant_name(rows[0]["run"]), *(rows[0][k] for k in ("suite", "sensor", "shield", "prediction")))
         groups.setdefault(key, []).extend(rows)
     write_csv(args.out / "by_variant.csv", [aggregate(rows) for rows in groups.values()])
     for row in table:
         print(
-            f"{row['run']:22s} {row['suite']:16s} {row['sensor']:9s} shield {row['shield']:3s} success {row['success']:.3f} "
+            f"{row['run']:22s} {row['suite']:16s} {row['sensor']:9s} shield {row['shield']:3s} prediction {row['prediction']:6s} success {row['success']:.3f} "
             f"[{row['success_low']:.3f}, {row['success_high']:.3f}]  "
             f"collision {row['collision']:.3f}  timeout {row['timeout']:.3f}"
         )

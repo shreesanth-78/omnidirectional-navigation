@@ -35,7 +35,7 @@ from go2_nav.curriculum import (  # noqa: E402
 )
 from go2_nav.policies import FastLstmPolicy  # noqa: E402
 from go2_nav.power import disable_power_throttling, keep_awake  # noqa: E402
-from go2_nav.tracking import PREDICTORS  # noqa: E402
+from go2_nav.predictor import fingerprint  # noqa: E402
 from go2_nav.wrappers import ACTION_MODES, make_env  # noqa: E402
 
 N_ENVS = 8
@@ -163,6 +163,8 @@ def train(algo, mode, seed, steps, out, last_stage="C2", cfg=None, hyperparamete
     if not 0 <= seed < EVAL_SEED_START - N_ENVS:
         raise ValueError("The training seed overlaps the evaluation seeds")
     cfg = cfg or EnvCfg()
+    if cfg.prediction.kind == "oracle":
+        raise ValueError("The oracle knows the future and is only for evaluation")
     settings = {**HYPERPARAMETERS[algo], "gamma": cfg.reward.gamma, **(hyperparameters or {})}
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -174,6 +176,8 @@ def train(algo, mode, seed, steps, out, last_stage="C2", cfg=None, hyperparamete
         "env": dataclasses.asdict(cfg),
         "git": git_state(), "torch": torch.__version__,
     }
+    if cfg.prediction.kind == "nn":
+        record["predictor"] = fingerprint()
     record = json.loads(json.dumps(record))
     resume = resume and checkpoint_path.exists()
     if resume:
@@ -247,7 +251,7 @@ def main():
     parser.add_argument("--no-curriculum", action="store_true", help="train on the last stage only")
     parser.add_argument("--no-shaping", action="store_true", help="remove the shaping reward")
     parser.add_argument("--shield", action="store_true", help="train with the safety shield")
-    parser.add_argument("--prediction", choices=PREDICTORS, help="fill the prediction slots")
+    parser.add_argument("--prediction", choices=("cv", "nn"), help="fill the prediction slots")
     parser.add_argument("--resume", action="store_true", help="continue from the checkpoint, if any")
     parser.add_argument("--config", type=Path, help="yaml file with environment overrides")
     parser.add_argument("--out", type=Path, help="default: runs/<algo>_<mode>_seed<seed>")
