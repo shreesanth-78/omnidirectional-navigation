@@ -80,7 +80,7 @@ class PredictionWrapper(gym.ObservationWrapper):
         pose = np.array([*base.pos, base.yaw])
         self.tracker.update(self.detector.detect(pose, base.obstacles.as_array()))
         r_max = base.cfg.lidar.r_max
-        self.predicted = self.predict(self.tracker, HORIZONS)
+        self.predicted = self.predict(self.tracker, HORIZONS, base)
         radius = np.maximum(self.tracker.radius, 0.05)
         sectors = [
             cast_rays(base.pos, base.yaw + base.lidar.ray_angles, centres, radius, np.inf)
