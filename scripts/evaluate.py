@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 from go2_nav.config import EnvCfg, apply_overrides  # noqa: E402
 from go2_nav.curriculum import EVAL_SEED_START, SUITES  # noqa: E402
 from go2_nav.power import disable_power_throttling, keep_awake  # noqa: E402
+from go2_nav.tracking import visible  # noqa: E402
 from go2_nav.wrappers import make_env  # noqa: E402
 
 # Sensor conditions, applied at evaluation only.
@@ -49,21 +50,6 @@ def load_run(run):
     return model, record
 
 
-def visible(pose, field, j, blind_deg):
-    """Whether the centre of obstacle j can be seen from the robot."""
-    rel = field[:, :2] - pose[:2]
-    dist = np.hypot(*rel[j])
-    unit = rel[j] / dist
-    bearing = np.arctan2(unit[1], unit[0]) - pose[2]
-    if np.pi - abs((bearing + np.pi) % (2.0 * np.pi) - np.pi) < np.deg2rad(blind_deg) / 2.0:
-        return False
-    along = rel @ unit
-    across = np.abs(rel[:, 0] * unit[1] - rel[:, 1] * unit[0])
-    blocks = (along > 0.0) & (along < dist) & (across < field[:, 4])
-    blocks[j] = False
-    return not blocks.any()
-
-
 def hidden_collision(history, blind_deg, half_size):
     """Whether the robot hit an obstacle that was seen before but hidden shortly before."""
     pose, field = history[-1]
@@ -72,7 +58,7 @@ def hidden_collision(history, blind_deg, half_size):
     gaps = np.hypot(*(field[:, :2] - pose[:2]).T) - field[:, 4]
     if gaps.min() > half_size - np.abs(pose[:2]).max():
         return False
-    seen = [visible(p, f, int(gaps.argmin()), blind_deg) for p, f in history]
+    seen = [visible(p, f, blind_deg)[gaps.argmin()] for p, f in history]
     return any(seen[:-HIDDEN_STEPS]) and not all(seen[-HIDDEN_STEPS:])
 
 

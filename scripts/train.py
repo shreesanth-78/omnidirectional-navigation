@@ -35,6 +35,7 @@ from go2_nav.curriculum import (  # noqa: E402
 )
 from go2_nav.policies import FastLstmPolicy  # noqa: E402
 from go2_nav.power import disable_power_throttling, keep_awake  # noqa: E402
+from go2_nav.tracking import PREDICTORS  # noqa: E402
 from go2_nav.wrappers import ACTION_MODES, make_env  # noqa: E402
 
 N_ENVS = 8
@@ -246,6 +247,7 @@ def main():
     parser.add_argument("--no-curriculum", action="store_true", help="train on the last stage only")
     parser.add_argument("--no-shaping", action="store_true", help="remove the shaping reward")
     parser.add_argument("--shield", action="store_true", help="train with the safety shield")
+    parser.add_argument("--prediction", choices=PREDICTORS, help="fill the prediction slots")
     parser.add_argument("--resume", action="store_true", help="continue from the checkpoint, if any")
     parser.add_argument("--config", type=Path, help="yaml file with environment overrides")
     parser.add_argument("--out", type=Path, help="default: runs/<algo>_<mode>_seed<seed>")
@@ -258,6 +260,8 @@ def main():
         cfg = apply_overrides(cfg, {"reward": {"k_phi": 0.0}})
     if args.shield:
         cfg = apply_overrides(cfg, SHIELD_OVERRIDES)
+    if args.prediction:
+        cfg = apply_overrides(cfg, {"prediction": {"kind": args.prediction}})
     train(
         args.algo, args.mode, args.seed, args.steps, out, args.last_stage, cfg,
         curriculum=not args.no_curriculum, resume=args.resume, frames=args.frames,

@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from evaluate import METRICS, aggregate, bootstrap_ci, evaluate, summarise, write_csv  # noqa: E402
 from train import train  # noqa: E402
 
-from go2_nav.config import EnvCfg, apply_overrides  # noqa: E402
+from go2_nav.config import SHIELD_OVERRIDES, EnvCfg, apply_overrides  # noqa: E402
 from go2_nav.curriculum import EVAL_SEED_START, curriculum_up_to  # noqa: E402
 from go2_nav.policies import FastLstmPolicy  # noqa: E402
 from go2_nav.power import disable_power_throttling  # noqa: E402
@@ -48,19 +48,22 @@ def test_training_and_evaluation_are_reproducible(tmp_path, algo, mode):
 
 
 @pytest.mark.parametrize(
-    "algo, frames, device",
+    "algo, frames, device, overrides",
     [
-        ("ppo", 1, "cpu"), ("ppo", 3, "cpu"), ("recurrent_ppo", 1, "cpu"),
+        ("ppo", 1, "cpu", {}), ("ppo", 3, "cpu", {}), ("recurrent_ppo", 1, "cpu", {}),
+        ("ppo", 1, "cpu", {**SHIELD_OVERRIDES, "prediction": {"kind": "cv"}}),
         pytest.param(
-            "recurrent_ppo", 1, "cuda",
+            "recurrent_ppo", 1, "cuda", {},
             marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU"),
         ),
     ],
 )
-def test_resumed_run_equals_uninterrupted_run(tmp_path, algo, frames, device):
+def test_resumed_run_equals_uninterrupted_run(tmp_path, algo, frames, device, overrides):
+    cfg = apply_overrides(EnvCfg(), overrides)
+
     def run(name, **kwargs):
         return train(
-            algo, "omni", 5, 4096, tmp_path / name, "C4", hyperparameters=SHORT["ppo"],
+            algo, "omni", 5, 4096, tmp_path / name, "C4", cfg, hyperparameters=SHORT["ppo"],
             checkpoint_every=2500, frames=frames, device=device, **kwargs,
         )
 

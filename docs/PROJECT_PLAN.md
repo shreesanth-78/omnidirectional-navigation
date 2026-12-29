@@ -215,7 +215,7 @@ Promotion uses the last 100 training episodes after the minimum steps, or is for
 
 ### Phase 6: tracker and constant-velocity prediction (week 7)
 - Goal: row 6.
-- Design: stage 1 tracker takes noisy ground-truth detections (position noise 0.05 m, miss probability 0.05, range limit 5 m). Stage 2, only if time allows, clusters scan points (DBSCAN), associates them (Hungarian) and filters with a constant-velocity Kalman filter. The predictor extrapolates each track to 0.25, 0.5 and 1.0 s and a wrapper rasterises predicted circles into 36 body-frame sectors per horizon (same encoding as the lidar) and writes them into the prediction slots.
+- Design: stage 1 tracker takes noisy ground-truth detections (position noise 0.05 m, miss probability 0.05, range limit 5 m, only obstacles that are not hidden). Stage 2, only if time allows, clusters scan points (DBSCAN), associates them (Hungarian) and filters with a constant-velocity Kalman filter. The predictor extrapolates each track to 0.25, 0.5 and 1.0 s and a wrapper rasterises predicted circles into 36 body-frame sectors per horizon (same encoding as the lidar) and writes them into the prediction slots.
 - Exit gate: prediction error (ADE and FDE per horizon) reported, wrapper tested, policy trained with predicted inputs for three seeds.
 - Branch `phase-06-tracker-cv`. Commits "Add noisy detection tracker", "Add constant-velocity predictor", "Add prediction wrapper", "Train with constant-velocity predictions". Tag `phase-06-done`.
 - Fallback: if tracking degrades, replace the explicit tracker by an auxiliary head on the recurrent network that predicts future obstacle sectors as a training loss, with no explicit tracker.
