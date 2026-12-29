@@ -16,6 +16,7 @@ from train import train  # noqa: E402
 from go2_nav.config import EnvCfg, apply_overrides  # noqa: E402
 from go2_nav.curriculum import EVAL_SEED_START, curriculum_up_to  # noqa: E402
 from go2_nav.policies import FastLstmPolicy  # noqa: E402
+from go2_nav.power import disable_power_throttling  # noqa: E402
 
 SHORT = {
     "dqn": dict(learning_starts=200, batch_size=32),
@@ -95,6 +96,10 @@ def test_fast_lstm_pass_matches_library():
         fast = FastLstmPolicy._process_sequence(features, states, starts.flatten(), lstm)
         for a, b in zip((slow[0], *slow[1]), (fast[0], *fast[1])):
             torch.testing.assert_close(a, b, atol=1e-6, rtol=1e-5)
+
+
+def test_power_throttling_is_disabled_on_windows():
+    assert disable_power_throttling() == (sys.platform == "win32")
 
 
 def test_ablation_switches(tmp_path):

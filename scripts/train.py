@@ -34,6 +34,7 @@ from go2_nav.curriculum import (  # noqa: E402
     EVAL_SEED_START, STAGES, CurriculumCallback, CurriculumManager, Gate, curriculum_up_to,
 )
 from go2_nav.policies import FastLstmPolicy  # noqa: E402
+from go2_nav.power import disable_power_throttling  # noqa: E402
 from go2_nav.wrappers import ACTION_MODES, make_env  # noqa: E402
 
 N_ENVS = 8
@@ -248,6 +249,7 @@ def main():
     parser.add_argument("--config", type=Path, help="yaml file with environment overrides")
     parser.add_argument("--out", type=Path, help="default: runs/<algo>_<mode>_seed<seed>")
     args = parser.parse_args()
+    disable_power_throttling()
     out = args.out or ROOT / "runs" / f"{args.algo}_{args.mode}_seed{args.seed}"
     cfg = load_env_cfg(args.config) if args.config else EnvCfg()
     if args.no_shaping:

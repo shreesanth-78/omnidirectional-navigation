@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 from go2_nav.config import EnvCfg, apply_overrides  # noqa: E402
 from go2_nav.curriculum import EVAL_SEED_START, SUITES  # noqa: E402
+from go2_nav.power import disable_power_throttling  # noqa: E402
 from go2_nav.wrappers import make_env  # noqa: E402
 
 # Sensor conditions, applied at evaluation only.
@@ -155,7 +156,9 @@ def main():
         (run, suite, args.episodes, sensor)
         for run in args.runs for suite in args.suites for sensor in args.sensors
     ]
-    with ProcessPoolExecutor(min(args.workers, len(jobs))) as pool:
+    with ProcessPoolExecutor(
+        min(args.workers, len(jobs)), initializer=disable_power_throttling
+    ) as pool:
         results = list(pool.map(evaluate, *zip(*jobs)))
     args.out.mkdir(parents=True, exist_ok=True)
     write_csv(args.out / "episodes.csv", [row for rows in results for row in rows])
