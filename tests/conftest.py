@@ -9,8 +9,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from go2_nav import predictor  # noqa: E402
+from go2_nav.power import disable_power_throttling  # noqa: E402
 from go2_nav.spaces import HORIZONS  # noqa: E402
 from go2_nav.tracking import HISTORY  # noqa: E402
+
+# Without this, Windows slows the tests down while the screen is off.
+disable_power_throttling()
 
 N_INPUTS = 3 * HISTORY + 4
 
