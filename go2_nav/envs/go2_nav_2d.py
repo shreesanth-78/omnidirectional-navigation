@@ -10,6 +10,11 @@ from .. import obstacles, spaces
 from ..config import EnvCfg, StageCfg
 from ..lidar import Lidar
 from ..rewards import reward_terms
+from ..shield import Shield
+
+
+# Smallest change of the command in m/s that counts as an intervention.
+TRIM_THRESHOLD = 0.01
 
 
 class Go2Nav2DEnv(gym.Env):
@@ -31,6 +36,7 @@ class Go2Nav2DEnv(gym.Env):
         self.action_space = spaces.action_space()
         self.lidar = Lidar(self.cfg.lidar, self.cfg.half_size)
         limits = self.cfg.limits
+        self.shield = Shield(self.cfg.shield, limits)
         self._vel_scale = np.maximum(np.abs(limits.low), np.abs(limits.high))
         self._acc_step = np.asarray(limits.acc) * self.cfg.dt
         self._alpha = 1.0 - math.exp(-self.cfg.dt / limits.tau)
@@ -76,6 +82,9 @@ class Go2Nav2DEnv(gym.Env):
         self.vel = np.zeros(3)
         self.cmd = np.zeros(3)
         self.prev_action = np.zeros(3)
+        self._trims = 0
+        self._trim_sum = 0.0
+        self._cmd_jerk_sum = 0.0
         self.steps = 0
         self.dist = self._goal_distance()
         self.clearance = self._clearance()
@@ -101,9 +110,15 @@ class Go2Nav2DEnv(gym.Env):
         if action.shape != (3,) or np.isnan(action).any():
             raise ValueError(f"Invalid action: {action}")
         action = np.clip(action, -1.0, 1.0)
-        self.cmd = spaces.apply_deadband(
+        old_cmd = self.cmd
+        raw_cmd = spaces.apply_deadband(
             spaces.scale_action(action, cfg.limits), cfg.limits.deadband
         )
+        self.cmd, trimmed = raw_cmd, 0.0
+        if cfg.shield.enabled:
+            safe_cmd = self.shield.filter(raw_cmd, self.sectors * cfg.lidar.r_max)
+            trimmed = float(np.linalg.norm(safe_cmd - raw_cmd))
+            self.cmd = spaces.apply_deadband(safe_cmd, cfg.limits.deadband)
         old_pos, old_vel_world = self.pos, self._world_velocity(self.yaw)
 
         self.vel = self.vel + np.clip(
@@ -123,18 +138,25 @@ class Go2Nav2DEnv(gym.Env):
 
         terms = reward_terms(
             cfg.reward, dist_prev, self.dist, self.clearance,
-            action, self.prev_action, success, collision, timeout,
+            action, self.prev_action, success, collision, timeout, trimmed,
         )
         reward = float(sum(terms.values()))
 
         if self.steps > 1:
             self._jerk_sum += float(np.linalg.norm(action - self.prev_action))
+            self._cmd_jerk_sum += float(np.linalg.norm(
+                spaces.unscale_command(self.cmd, cfg.limits)
+                - spaces.unscale_command(old_cmd, cfg.limits)
+            ))
+        self._trims += trimmed > TRIM_THRESHOLD
+        self._trim_sum += trimmed
         self._path_len += float(np.hypot(*(self.pos - old_pos)))
         self._min_clearance = min(self._min_clearance, self.clearance)
         self._return += reward
         self.prev_action = action
 
         info = self._info(success, collision, timeout, terms)
+        info["cmd_raw"] = raw_cmd
         if terminated or timeout:
             info["episode_metrics"] = {
                 "success": success,
@@ -146,6 +168,9 @@ class Go2Nav2DEnv(gym.Env):
                 "mean_jerk": self._jerk_sum / max(self.steps - 1, 1),
                 "min_clearance": self._min_clearance,
                 "return": self._return,
+                "cmd_jerk": self._cmd_jerk_sum / max(self.steps - 1, 1),
+                "shield_rate": self._trims / self.steps,
+                "shield_trim": self._trim_sum / self.steps,
             }
         return self._observe(), reward, terminated, timeout, info
 
@@ -167,16 +192,20 @@ class Go2Nav2DEnv(gym.Env):
 
     def _observe(self):
         obs = np.zeros(spaces.OBS_DIM, dtype=np.float32)
-        obs[spaces.LIDAR] = self.lidar.scan(
+        self.sectors = self.lidar.scan(
             self.pos, self.yaw, self.obstacles.pos, self.obstacles.radius
         )
+        obs[spaces.LIDAR] = self.sectors
         to_goal = self.goal - self.pos
         error = math.atan2(to_goal[1], to_goal[0]) - self.yaw
         obs[spaces.GOAL] = (
             min(self.dist / spaces.GOAL_DIST_SCALE, 1.0), math.cos(error), math.sin(error)
         )
         obs[spaces.VEL] = np.clip(self.vel / self._vel_scale, -1.0, 1.0)
-        obs[spaces.PREV] = self.prev_action
+        if self.cfg.observe_executed:
+            obs[spaces.PREV] = spaces.unscale_command(self.cmd, self.cfg.limits)
+        else:
+            obs[spaces.PREV] = self.prev_action
         return obs
 
     def _info(self, success=False, collision=False, timeout=False, terms=None):

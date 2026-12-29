@@ -46,6 +46,17 @@ class RewardCfg:
     d_safe: float = 0.5
     lam_smooth: float = 0.05
     zero_terminal_potential: bool = False
+    lam_shield: float = 0.0
+
+
+@dataclass(frozen=True)
+class ShieldCfg:
+    """Safety filter. r_safe is measured from the robot centre."""
+
+    enabled: bool = False
+    r_safe: float = 0.6
+    alpha: float = 2.0
+    iterations: int = 40
 
 
 @dataclass(frozen=True)
@@ -77,7 +88,20 @@ class EnvCfg:
     limits: Limits = field(default_factory=Limits)
     lidar: LidarCfg = field(default_factory=LidarCfg)
     reward: RewardCfg = field(default_factory=RewardCfg)
+    shield: ShieldCfg = field(default_factory=ShieldCfg)
+    # Observe the command that was executed at the last step, after the shield and the
+    # deadband, instead of the raw policy action.
+    observe_executed: bool = False
     stage: StageCfg = field(default_factory=StageCfg)
+
+
+# Settings of the shielded rows. The penalty weight makes the mean penalty about 20% of the
+# mean progress reward per step, measured with the Phase 3 policies on C4.
+SHIELD_OVERRIDES = {
+    "shield": {"enabled": True},
+    "observe_executed": True,
+    "reward": {"lam_shield": 0.45},
+}
 
 
 def apply_overrides(cfg, overrides):

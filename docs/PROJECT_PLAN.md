@@ -33,14 +33,23 @@ LiDAR (36) + predicted (108) + goal (3) + velocity (3) + previous action (3) = 1
 | 1 | DQN | discrete actions, adapted from the DDRL comparison baseline in Paper 1 (not the paper's proposed method) |
 | 2 | PPO (v, w) | Paper 2 baseline, differential-drive style, no sideways motion, no reverse |
 | 3 | PPO (vx, vy, wz) | omnidirectional PPO with shaping and curriculum |
-| 4 | +GRU | row 3 plus recurrent memory |
-| 5 | +shield | row 4 plus training-time CBF shield |
+| 4 | +recurrent (LSTM) | row 3 plus recurrent memory (tested in Phase 4, no benefit found, not used in later rows) |
+| 5 | +shield | row 3 plus training-time CBF shield |
 | 6 | +P-CV | row 5 plus constant-velocity Kalman predictions as input |
 | 7 | +P-NN | row 5 plus learned predictor as input |
 | 8 | +P-OR | row 5 plus oracle predictions (upper bound only) |
 | 9 | +P-NN + predictive shield | row 7 plus shield margin from predicted positions and uncertainty |
 
-Rows 6 to 8 are alternatives built on row 5. Optional extra rows if time allows: omnidirectional PPO plus shield without memory.
+Rows 6 to 8 are alternatives built on row 5. Optional extra rows if time allows: shield plus LSTM.
+
+Change after Phase 4: row 5 was planned on top of row 4. Memory showed no benefit with normal, blind or delayed sensors (see `docs/phase_04_results.md`), so rows 5 to 9 now build on row 3.
+
+Upgrade to the LSTM only if needed. It is swapped in when the shielded policy without memory shows failures in simulation that memory could fix:
+
+- freezing or going back and forth in front of obstacles: timeouts in more than 5% of C4 episodes, or
+- collisions with obstacles that were seen earlier in the episode but are hidden (occluded or in a blind area) in the last steps before contact, in more than 5% of C4 episodes.
+
+These limits are proposals. The observation must then contain the velocity command that was really executed at t-1, after the shield, so that the state of the LSTM stays in step with the robot. The environment already does this for every shielded policy (`observe_executed`).
 
 Metrics for every row: success rate, collision rate, timeout/freeze rate, minimum clearance, path length, episode time, action jerk (mean norm of consecutive action differences), steps to converge, tail metric (mean clearance over the worst 10% of episodes), inference latency. For prediction rows also ADE and FDE at each horizon. Evaluation uses at least 5 training seeds and fixed evaluation seeds, reports mean and 95% bootstrap confidence intervals, and tests on the training obstacle mix and on held-out obstacle behaviours.
 
@@ -91,7 +100,7 @@ configs/               yaml overrides
 | pred | 36 to 143 | 3 horizons (0.25, 0.5, 1.0 s) times 36 sectors, same encoding as lidar | [0, 1], all zeros until Phase 6 |
 | goal | 144 to 146 | min(dist/12, 1), cos(heading error), sin(heading error), body frame | [0,1], [-1,1], [-1,1] |
 | vel | 147 to 149 | current (vx, vy, wz) divided by the larger absolute limit | [-1, 1] |
-| prev | 150 to 152 | previous normalised action | [-1, 1] |
+| prev | 150 to 152 | previous normalised action. From Phase 5 on: the command executed at t-1 after shield and deadband, normalised | [-1, 1] |
 
 - Sector i is centred at angle -pi + i * 10 degrees, so sector 18 points straight ahead and sector 0 points backwards. Four rays per sector at offsets of -3.75, -1.25, +1.25 and +3.75 degrees, sector value is the minimum.
 - The prediction slots always exist so the network shape never changes between ablation rows. Rows without prediction simply see zeros. The environment itself never fills them, a prediction wrapper does (Phase 6 onwards).
