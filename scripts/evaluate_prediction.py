@@ -2,6 +2,9 @@
 
 FDE is the distance between predicted and true position at a horizon. ADE is the mean
 distance over all steps up to the horizon. Positions at 0.25 s are interpolated.
+
+The groups "change ahead" and "change before" hold the predictions with a sudden velocity
+change of the obstacle in the next second, or else in the last half second.
 """
 
 import argparse
@@ -24,9 +27,13 @@ from go2_nav.spaces import HORIZONS  # noqa: E402
 from go2_nav.tracking import PREDICTORS  # noqa: E402
 from go2_nav.wrappers import make_env  # noqa: E402
 
+# Velocity jump in one step, in m/s, that counts as a sudden change.
+SUDDEN = 0.3
+MOTIONS = ("steady", "change ahead", "change before")
+
 
 def collect(run, suite, seeds, overrides=None):
-    """Errors with shape (predictors, tracks, horizons, 2) and the kind of each track."""
+    """Errors with shape (predictors, tracks, horizons, 2), kinds and motion groups."""
     import torch
     from stable_baselines3 import PPO
 
@@ -41,21 +48,25 @@ def collect(run, suite, seeds, overrides=None):
     times = [np.append(np.arange(1, int(h / dt + 1e-9) + 1) * dt, h) for h in HORIZONS]
     times = [np.unique(np.round(t, 6)) for t in times]
     grid = np.unique(np.concatenate(times))
-    errors, kinds = [], []
+    errors, kinds, motions = [], [], []
     for seed in seeds:
         obs, _ = env.reset(seed=seed)
         base, tracker, done = env.unwrapped, env.tracker, False
         truth, steps = [base.obstacles.pos.copy()], []
+        velocity = [base.obstacles.vel.copy()]
         while True:
-            steps.append((tracker.truth.copy(), [p(tracker, grid) for p in PREDICTORS.values()]))
+            steps.append((tracker.truth.copy(), [p(tracker, grid, base) for p in PREDICTORS.values()]))
             if done:
                 break
             if not fill:
                 obs[36:144] = 0.0
             obs, _, terminated, truncated, _ = env.step(model.predict(obs, deterministic=True)[0])
             truth.append(base.obstacles.pos.copy())
+            velocity.append(base.obstacles.vel.copy())
             done = terminated or truncated
         truth = np.array(truth)
+        # A change is a jump of at least SUDDEN from one step to the next.
+        jump = np.linalg.norm(np.diff(velocity, axis=0, prepend=velocity[:1]), axis=-1) > SUDDEN
         last = int(np.ceil(max(HORIZONS) / dt - 1e-9))
         for t, (index, predicted) in enumerate(steps[: max(len(truth) - last, 0)]):
             if not len(index):
@@ -75,7 +86,10 @@ def collect(run, suite, seeds, overrides=None):
                 )
             )
             kinds.append(base.obstacles.kind[index])
-    return np.concatenate(errors, axis=1), np.concatenate(kinds)
+            ahead = jump[t + 1 : t + last + 1, index].any(axis=0)
+            before = jump[max(t - 4, 0) : t + 1, index].any(axis=0)
+            motions.append(np.where(ahead, 1, np.where(before, 2, 0)))
+    return np.concatenate(errors, axis=1), np.concatenate(kinds), np.concatenate(motions)
 
 
 def main():
@@ -97,14 +111,19 @@ def main():
         parts = [r for job, r in zip(jobs, results) if job[1] == suite]
         errors = np.concatenate([p[0] for p in parts], axis=1)
         kinds = np.concatenate([p[1] for p in parts])
-        for kind in [None, *np.unique(kinds)]:
-            picked = np.ones(len(kinds), bool) if kind is None else kinds == kind
+        motions = np.concatenate([p[2] for p in parts])
+        groups = {"all": np.ones(len(kinds), bool)}
+        groups.update({KINDS[k]: kinds == k for k in np.unique(kinds)})
+        groups.update({name: motions == i for i, name in enumerate(MOTIONS)})
+        for group, picked in groups.items():
+            if not picked.any():
+                continue
             for i, name in enumerate(PREDICTORS):
                 for h, horizon in enumerate(HORIZONS):
                     ade, fde = errors[i, picked, h].mean(axis=0)
                     rows.append(
                         {
-                            "suite": suite, "kind": "all" if kind is None else KINDS[kind],
+                            "suite": suite, "group": group,
                             "predictor": name, "horizon": horizon, "predictions": int(picked.sum()),
                             "ade": round(float(ade), 4), "fde": round(float(fde), 4),
                         }

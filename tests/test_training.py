@@ -52,13 +52,14 @@ def test_training_and_evaluation_are_reproducible(tmp_path, algo, mode):
     [
         ("ppo", 1, "cpu", {}), ("ppo", 3, "cpu", {}), ("recurrent_ppo", 1, "cpu", {}),
         ("ppo", 1, "cpu", {**SHIELD_OVERRIDES, "prediction": {"kind": "cv"}}),
+        ("ppo", 1, "cpu", {**SHIELD_OVERRIDES, "prediction": {"kind": "nn"}}),
         pytest.param(
             "recurrent_ppo", 1, "cuda", {},
             marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU"),
         ),
     ],
 )
-def test_resumed_run_equals_uninterrupted_run(tmp_path, algo, frames, device, overrides):
+def test_resumed_run_equals_uninterrupted_run(tmp_path, weights_file, algo, frames, device, overrides):
     cfg = apply_overrides(EnvCfg(), overrides)
 
     def run(name, **kwargs):
@@ -130,7 +131,7 @@ def test_aggregate_averages_over_seeds():
     rows = [
         {
             "run": f"full_seed{seed}", "algo": "ppo", "mode": "omni", "suite": "C4",
-            "sensor": "nominal", "shield": "off", "train_seed": seed, "latency_ms": 1.0,
+            "sensor": "nominal", "shield": "off", "prediction": "none", "train_seed": seed, "latency_ms": 1.0,
             **{k: float(rng.random() < rate) for k in METRICS},
         }
         for seed, rate in enumerate((0.2, 0.5, 0.8))

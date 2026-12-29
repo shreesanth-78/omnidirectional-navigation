@@ -4,7 +4,11 @@ from collections import deque
 
 import numpy as np
 
+from .predictor import learned, oracle
+
 MAX_SPEED = 1.5
+# Steps of detections kept for every track, one second.
+HISTORY = 10
 
 
 def visible(pose, field, blind_deg=0.0):
@@ -74,6 +78,7 @@ class Tracker:
         self.misses = np.zeros(0, dtype=int)
         self.hits = np.zeros(0, dtype=int)
         self.truth = np.zeros(0, dtype=int)
+        self.history = np.zeros((0, HISTORY, 3))
 
     def __len__(self):
         return len(self.pos)
@@ -97,6 +102,10 @@ class Tracker:
         self.hits[tracks] += 1
         self.radius[tracks] += (detections[found, 2] - self.radius[tracks]) / self.hits[tracks]
         self.truth[tracks] = detections[found, 3].astype(int)
+        self.history = np.roll(self.history, -1, axis=1)
+        self.history[:, -1] = 0.0
+        self.history[tracks, -1, :2] = detections[found, :2]
+        self.history[tracks, -1, 2] = 1.0
         self.misses += 1
         self.misses[tracks] = 0
 
@@ -110,6 +119,9 @@ class Tracker:
         self.misses = np.append(self.misses[keep], np.zeros(n, dtype=int))
         self.hits = np.append(self.hits[keep], np.ones(n, dtype=int))
         self.truth = np.append(self.truth[keep], new[:, 3].astype(int))
+        history = np.zeros((n, HISTORY, 3))
+        history[:, -1] = np.column_stack([new[:, :2], np.ones(n)])
+        self.history = np.concatenate([self.history[keep], history])
 
     def _match(self, detections):
         """Indices of matched tracks and detections, nearest pairs first."""
@@ -127,14 +139,16 @@ class Tracker:
         return np.array(tracks, dtype=int), np.array(found, dtype=int)
 
 
-def constant_velocity(tracker, horizons):
+def constant_velocity(tracker, horizons, env=None):
     """Predicted positions with shape (horizons, tracks, 2)."""
     return tracker.pos + np.asarray(horizons)[:, None, None] * tracker.vel
 
 
-def constant_position(tracker, horizons):
+def constant_position(tracker, horizons, env=None):
     """Reference that keeps every track where it is."""
     return np.repeat(tracker.pos[None], len(horizons), axis=0)
 
 
-PREDICTORS = {"cv": constant_velocity, "static": constant_position}
+PREDICTORS = {
+    "cv": constant_velocity, "static": constant_position, "nn": learned, "oracle": oracle,
+}

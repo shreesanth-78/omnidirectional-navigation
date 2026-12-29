@@ -37,7 +37,7 @@ LiDAR (36) + predicted (108) + goal (3) + velocity (3) + previous action (3) = 1
 | 5 | +shield | row 3 plus training-time CBF shield |
 | 6 | +P-CV | row 5 plus constant-velocity Kalman predictions as input |
 | 7 | +P-NN | row 5 plus learned predictor as input |
-| 8 | +P-OR | row 5 plus oracle predictions (upper bound only) |
+| 8 | +P-OR | the policies of row 7 evaluated with oracle predictions (reference only, never trained with them) |
 | 9 | +P-NN + predictive shield | row 7 plus shield margin from predicted positions and uncertainty |
 
 Rows 6 to 8 are alternatives built on row 5. Optional extra rows if time allows: shield plus LSTM.
