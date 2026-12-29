@@ -12,9 +12,11 @@ sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 
 from evaluate import hidden_collision  # noqa: E402
 from go2_nav import spaces  # noqa: E402
-from go2_nav.config import EnvCfg, Limits, ShieldCfg  # noqa: E402
+from go2_nav.config import EnvCfg, Limits, PredictionCfg, ShieldCfg  # noqa: E402
 from go2_nav.envs import Go2Nav2DEnv  # noqa: E402
+from go2_nav.obstacles import RANDOM_TURN, ObstacleField  # noqa: E402
 from go2_nav.shield import NORMALS, Shield  # noqa: E402
+from go2_nav.wrappers import make_env  # noqa: E402
 
 LIMITS = Limits()
 CFG = ShieldCfg(enabled=True)
@@ -136,3 +138,87 @@ def test_hidden_collision_needs_an_obstacle_that_was_seen_and_then_lost():
     assert not hidden_collision([seen] * 10 + [(pose, hit)], 0.0, 6.0)
     assert hidden_collision([seen] * 10 + [lost] * 3 + [(pose, hit)], 0.0, 6.0)
     assert not hidden_collision([lost] * 10 + [(pose, hit)], 0.0, 6.0)
+
+
+HORIZON = np.array([0.5])
+
+
+def toward(x, y, radius=0.3, std=0.0, horizon=HORIZON, **changes):
+    """Limits from one obstacle predicted at (x, y) in the body frame."""
+    shield = Shield(dataclasses.replace(CFG, **changes), LIMITS)
+    centres = np.tile([[[float(x), float(y)]]], (len(horizon), 1, 1))
+    return shield.track_limits(centres, np.array([radius]), np.full((len(horizon), 1), std), horizon)
+
+
+def test_predicted_obstacle_limits_the_approach_before_it_is_measured():
+    safe = Shield(CFG, LIMITS).filter([1.0, 0.0, 0.3], CLEAR, toward(1.2, 0.0))
+    assert safe[0] == pytest.approx((1.2 - 0.3 - CFG.r_safe) / 0.5, abs=0.01)
+    assert safe[2] == 0.3
+    far = Shield(CFG, LIMITS).filter([1.0, 0.0, 0.3], CLEAR, toward(4.0, 0.0))
+    np.testing.assert_array_equal(far, [1.0, 0.0, 0.3])
+
+
+def test_uncertain_predictions_get_a_larger_margin():
+    shield = Shield(CFG, LIMITS)
+    speeds = [
+        shield.filter([1.0, 0.0, 0.0], CLEAR, toward(1.3, 0.0, std=std, k_sigma=1.0))[0]
+        for std in (0.0, 0.1, 0.2)
+    ]
+    np.testing.assert_allclose(np.diff(speeds), -0.1 / 0.5, atol=0.01)
+
+
+def test_robot_leaves_the_predicted_place_of_an_obstacle():
+    safe = Shield(CFG, LIMITS).filter([0.0, 0.0, 0.0], CLEAR, toward(0.2, 0.0))
+    assert safe[0] < -0.3 and abs(safe[1]) < 1e-3
+
+
+def test_measured_limits_come_before_predicted_ones():
+    shield = Shield(CFG, LIMITS)
+    rng = np.random.default_rng(2)
+    for cmd, ranges in random_cases(2000, seed=2):
+        centres = rng.uniform(-1.5, 1.5, (3, 4, 2))
+        limits = shield.track_limits(
+            centres, rng.uniform(0.2, 0.45, 4), rng.uniform(0, 0.4, (3, 4)), np.array([0.25, 0.5, 1.0])
+        )
+        safe = shield.filter(cmd, ranges, limits)
+        measured = np.maximum(CFG.alpha * (ranges - CFG.r_safe), 0.0)
+        assert (NORMALS @ safe[:2] <= measured + 2e-3).all()
+        assert (safe >= LIMITS.low).all() and (safe <= LIMITS.high).all()
+
+
+def test_no_predicted_obstacle_changes_nothing():
+    shield = Shield(CFG, LIMITS)
+    empty = shield.track_limits(np.zeros((3, 0, 2)), np.zeros(0), np.zeros((3, 0)), np.array([0.25, 0.5, 1.0]))
+    for cmd, ranges in random_cases(200, seed=3):
+        np.testing.assert_array_equal(shield.filter(cmd, ranges, empty), shield.filter(cmd, ranges))
+
+
+def predictive_cfg(kind):
+    shield = dataclasses.replace(CFG, predictive=True)
+    return dataclasses.replace(EnvCfg(), shield=shield, prediction=PredictionCfg(kind))
+
+
+def test_predictive_shield_reacts_earlier_in_the_environment():
+    """Drive at an obstacle that comes closer and compare the speed of both shields."""
+    speeds = {}
+    for predictive in (False, True):
+        cfg = predictive_cfg("oracle")
+        cfg = dataclasses.replace(cfg, shield=dataclasses.replace(cfg.shield, predictive=predictive))
+        env = make_env("omni", cfg, "C0")
+        env.reset(seed=0)
+        field = ObstacleField(
+            [[2.5, 0.0]], [0.3], [RANDOM_TURN], [1.0], [np.pi], [0.0], 6.0, np.random.default_rng(0)
+        )
+        env.unwrapped.set_state([0.0, 0.0], 0.0, [5.0, 0.0], field)
+        env.tracker.reset()
+        speeds[predictive] = [env.step([1.0, 0.0, 0.0])[4]["cmd"][0] for _ in range(9)]
+    assert speeds[False][5] == 1.0
+    assert speeds[True][5] < 0.1
+    assert speeds[True][0] == 1.0
+
+
+@pytest.mark.parametrize("kind", ["none", "cv"])
+def test_predictive_shield_needs_an_uncertainty(kind):
+    with pytest.raises(ValueError):
+        env = make_env("omni", predictive_cfg(kind), "C4")
+        env.reset(seed=0)

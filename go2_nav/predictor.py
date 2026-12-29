@@ -73,6 +73,15 @@ def interpolate(times, points, wanted):
     return points[high - 1] + part[:, None, None] * (points[high] - points[high - 1])
 
 
+def deviations(tracker, kind):
+    """Standard deviations (horizons, tracks) of a predictor for the predictive shield."""
+    if kind == "nn":
+        return predict_with_std(tracker)[1]
+    if kind == "oracle":
+        return np.zeros((len(HORIZONS), len(tracker)))
+    raise ValueError(f"The predictor {kind} has no uncertainty for the predictive shield")
+
+
 def learned(tracker, horizons, env=None):
     """Mean prediction of the network. Times between its horizons are interpolated."""
     points = np.concatenate([tracker.pos[None], predict_with_std(tracker)[0]])
