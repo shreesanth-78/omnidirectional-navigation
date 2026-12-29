@@ -29,7 +29,7 @@ from stable_baselines3.common.callbacks import BaseCallback, CallbackList  # noq
 from stable_baselines3.common.logger import configure  # noqa: E402
 from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor  # noqa: E402
 
-from go2_nav.config import SHIELD_OVERRIDES, EnvCfg, apply_overrides, load_env_cfg  # noqa: E402
+from go2_nav.config import PREDICTIVE_SHIELD_OVERRIDES, SHIELD_OVERRIDES, EnvCfg, apply_overrides, load_env_cfg  # noqa: E402
 from go2_nav.curriculum import (  # noqa: E402
     EVAL_SEED_START, STAGES, CurriculumCallback, CurriculumManager, Gate, curriculum_up_to,
 )
@@ -251,6 +251,7 @@ def main():
     parser.add_argument("--no-curriculum", action="store_true", help="train on the last stage only")
     parser.add_argument("--no-shaping", action="store_true", help="remove the shaping reward")
     parser.add_argument("--shield", action="store_true", help="train with the safety shield")
+    parser.add_argument("--predictive-shield", action="store_true", help="shield that also uses predictions")
     parser.add_argument("--prediction", choices=("cv", "nn"), help="fill the prediction slots")
     parser.add_argument("--resume", action="store_true", help="continue from the checkpoint, if any")
     parser.add_argument("--config", type=Path, help="yaml file with environment overrides")
@@ -262,8 +263,10 @@ def main():
     cfg = load_env_cfg(args.config) if args.config else EnvCfg()
     if args.no_shaping:
         cfg = apply_overrides(cfg, {"reward": {"k_phi": 0.0}})
-    if args.shield:
+    if args.shield or args.predictive_shield:
         cfg = apply_overrides(cfg, SHIELD_OVERRIDES)
+    if args.predictive_shield:
+        cfg = apply_overrides(cfg, PREDICTIVE_SHIELD_OVERRIDES)
     if args.prediction:
         cfg = apply_overrides(cfg, {"prediction": {"kind": args.prediction}})
     train(

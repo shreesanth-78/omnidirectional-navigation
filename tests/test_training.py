@@ -52,7 +52,11 @@ def test_training_and_evaluation_are_reproducible(tmp_path, algo, mode):
     [
         ("ppo", 1, "cpu", {}), ("ppo", 3, "cpu", {}), ("recurrent_ppo", 1, "cpu", {}),
         ("ppo", 1, "cpu", {**SHIELD_OVERRIDES, "prediction": {"kind": "cv"}}),
-        ("ppo", 1, "cpu", {**SHIELD_OVERRIDES, "prediction": {"kind": "nn"}}),
+        (
+            "ppo", 1, "cpu",
+            {**SHIELD_OVERRIDES, "prediction": {"kind": "nn"},
+             "shield": {"enabled": True, "predictive": True}},
+        ),
         pytest.param(
             "recurrent_ppo", 1, "cuda", {},
             marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU"),
