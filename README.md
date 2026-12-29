@@ -65,7 +65,7 @@ has learned which movements work.
 ## 2. The proposed framework
 
 We propose a **prediction-aware safe navigation framework** for quadruped robots. It joins
-three abilities that are often treated separately:
+three abilities in one system:
 
 | Ability | Question it answers | How |
 |---|---|---|
