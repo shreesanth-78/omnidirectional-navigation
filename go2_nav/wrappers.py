@@ -6,6 +6,10 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
+from .lidar import cast_rays
+from .spaces import HORIZONS, N_SECTORS, PRED
+from .tracking import PREDICTORS, Detector, Tracker
+
 # Normalised (vx, vy, wz) actions adapted from the DDRL baseline in Zhu and
 # Hayashibe (2023): constant forward speed and five turn rates. Their code uses
 # 0.1 m/s, half of the robot's maximum, and 0, 45 and 90 deg/s to each side. Both
@@ -50,6 +54,43 @@ class DiffDriveWrapper(gym.ActionWrapper):
         return np.array([forward, 0.0, a[1]], dtype=np.float32)
 
 
+class PredictionWrapper(gym.ObservationWrapper):
+    """Track the obstacles and fill the prediction slots of the observation.
+
+    Predicted circles are drawn into the sectors of the current body frame, one set of
+    36 sectors per horizon, encoded like the LiDAR. Walls are left out.
+    """
+
+    def __init__(self, env):
+        super().__init__(env)
+        base = env.unwrapped
+        self.cfg = base.cfg.prediction
+        self.predict = PREDICTORS[self.cfg.kind]
+        self.detector = Detector(self.cfg, base.cfg.lidar)
+        self.tracker = Tracker(self.cfg, base.cfg.dt)
+
+    def reset(self, **kwargs):
+        obs, info = self.env.reset(**kwargs)
+        self.detector.reset(self.env.unwrapped.detection_rng)
+        self.tracker.reset()
+        return self.observation(obs), info
+
+    def observation(self, observation):
+        base = self.env.unwrapped
+        pose = np.array([*base.pos, base.yaw])
+        self.tracker.update(self.detector.detect(pose, base.obstacles.as_array()))
+        r_max = base.cfg.lidar.r_max
+        self.predicted = self.predict(self.tracker, HORIZONS)
+        radius = np.maximum(self.tracker.radius, 0.05)
+        sectors = [
+            cast_rays(base.pos, base.yaw + base.lidar.ray_angles, centres, radius, np.inf)
+            .reshape(N_SECTORS, -1).min(axis=1)
+            for centres in self.predicted
+        ]
+        observation[PRED] = np.minimum(np.concatenate(sectors) / r_max, 1.0)
+        return observation
+
+
 class FrameStackWrapper(gym.ObservationWrapper):
     """Join the last observations, oldest first, as an alternative to memory."""
 
@@ -82,5 +123,8 @@ def make_env(mode, cfg=None, stage=None, frames=1):
     """Create the environment with the action interface of a results row."""
     from .envs import Go2Nav2DEnv
 
-    env = ACTION_MODES[mode](Go2Nav2DEnv(cfg, stage))
+    env = Go2Nav2DEnv(cfg, stage)
+    if env.cfg.prediction.kind != "none":
+        env = PredictionWrapper(env)
+    env = ACTION_MODES[mode](env)
     return FrameStackWrapper(env, frames) if frames > 1 else env

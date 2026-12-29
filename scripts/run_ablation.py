@@ -2,7 +2,7 @@
 
 Phase 3 compares PPO with and without shaping and curriculum. Phase 4 compares a
 recurrent policy with a stack of the last 10 observations. Phase 5 trains the Phase 3
-policy with the safety shield.
+policy with the safety shield. Phase 6 adds constant-velocity predictions.
 
 Finished runs are skipped and interrupted runs continue from their checkpoint, so the
 same command can be repeated after a shutdown.
@@ -28,6 +28,9 @@ PHASES = {
     },
     "phase_05": {
         "shield": ["--algo", "ppo", "--shield"],
+    },
+    "phase_06": {
+        "cv": ["--algo", "ppo", "--shield", "--prediction", "cv"],
     },
 }
 

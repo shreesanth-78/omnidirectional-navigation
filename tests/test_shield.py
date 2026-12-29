@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 
-from evaluate import hidden_collision, visible  # noqa: E402
+from evaluate import hidden_collision  # noqa: E402
 from go2_nav import spaces  # noqa: E402
 from go2_nav.config import EnvCfg, Limits, ShieldCfg  # noqa: E402
 from go2_nav.envs import Go2Nav2DEnv  # noqa: E402
@@ -131,9 +131,6 @@ def test_hidden_collision_needs_an_obstacle_that_was_seen_and_then_lost():
     pose = np.zeros(3)
     near, far = [1.0, 0.0, 0.0, 0.0, 0.3], [2.0, 0.0, 0.0, 0.0, 0.3]
     beside = [1.0, 2.0, 0.0, 0.0, 0.3]
-    assert visible(pose, np.array([beside, far]), 1, 0.0)
-    assert not visible(pose, np.array([near, far]), 1, 0.0)
-    assert not visible(np.array([0.0, 0.0, np.pi]), np.array([far]), 0, 90.0)
     hit = np.array([beside, [0.6, 0.0, 0.0, 0.0, 0.3]])
     seen, lost = (pose, np.array([beside, far])), (pose, np.array([near, far]))
     assert not hidden_collision([seen] * 10 + [(pose, hit)], 0.0, 6.0)

@@ -71,6 +71,18 @@ class StageCfg:
 
 
 @dataclass(frozen=True)
+class PredictionCfg:
+    """Detections, tracker and predictor that fill the prediction slots."""
+
+    kind: str = "none"
+    pos_noise: float = 0.05
+    miss_prob: float = 0.05
+    accel_noise: float = 1.0
+    gate: float = 0.4
+    max_misses: int = 10
+
+
+@dataclass(frozen=True)
 class EnvCfg:
     half_size: float = 6.0
     robot_radius: float = 0.35
@@ -89,6 +101,7 @@ class EnvCfg:
     lidar: LidarCfg = field(default_factory=LidarCfg)
     reward: RewardCfg = field(default_factory=RewardCfg)
     shield: ShieldCfg = field(default_factory=ShieldCfg)
+    prediction: PredictionCfg = field(default_factory=PredictionCfg)
     # Observe the command that was executed at the last step, after the shield and the
     # deadband, instead of the raw policy action.
     observe_executed: bool = False

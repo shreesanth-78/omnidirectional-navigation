@@ -51,8 +51,8 @@ class Go2Nav2DEnv(gym.Env):
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
-        streams = np.random.SeedSequence(int(self.np_random.integers(2**62))).spawn(3)
-        layout, lidar_rng, motion = (np.random.default_rng(s) for s in streams)
+        streams = np.random.SeedSequence(int(self.np_random.integers(2**62))).spawn(4)
+        layout, lidar_rng, motion, self.detection_rng = (np.random.default_rng(s) for s in streams)
 
         stage = self._stage
         if self._replay_stages and layout.random() < self._replay_prob:
