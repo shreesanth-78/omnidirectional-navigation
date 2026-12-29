@@ -127,7 +127,7 @@ def test_aggregate_averages_over_seeds():
     rows = [
         {
             "run": f"full_seed{seed}", "algo": "ppo", "mode": "omni", "suite": "C4",
-            "sensor": "nominal", "train_seed": seed, "latency_ms": 1.0,
+            "sensor": "nominal", "shield": "off", "train_seed": seed, "latency_ms": 1.0,
             **{k: float(rng.random() < rate) for k in METRICS},
         }
         for seed, rate in enumerate((0.2, 0.5, 0.8))

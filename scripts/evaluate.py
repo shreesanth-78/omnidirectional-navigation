@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 from go2_nav.config import EnvCfg, apply_overrides  # noqa: E402
 from go2_nav.curriculum import EVAL_SEED_START, SUITES  # noqa: E402
-from go2_nav.power import disable_power_throttling  # noqa: E402
+from go2_nav.power import disable_power_throttling, keep_awake  # noqa: E402
 from go2_nav.wrappers import make_env  # noqa: E402
 
 # Sensor conditions, applied at evaluation only.
@@ -30,7 +30,10 @@ SENSORS = {
 }
 METRICS = (
     "success", "collision", "timeout", "min_clearance", "path_len", "time", "mean_jerk", "return",
+    "cmd_jerk", "shield_rate", "shield_trim", "hidden_collision",
 )
+# Steps before a collision in which the obstacle is checked for being out of view.
+HIDDEN_STEPS = 5
 
 
 def load_run(run):
@@ -46,17 +49,46 @@ def load_run(run):
     return model, record
 
 
-def evaluate(run, suite, episodes, sensor="nominal"):
+def visible(pose, field, j, blind_deg):
+    """Whether the centre of obstacle j can be seen from the robot."""
+    rel = field[:, :2] - pose[:2]
+    dist = np.hypot(*rel[j])
+    unit = rel[j] / dist
+    bearing = np.arctan2(unit[1], unit[0]) - pose[2]
+    if np.pi - abs((bearing + np.pi) % (2.0 * np.pi) - np.pi) < np.deg2rad(blind_deg) / 2.0:
+        return False
+    along = rel @ unit
+    across = np.abs(rel[:, 0] * unit[1] - rel[:, 1] * unit[0])
+    blocks = (along > 0.0) & (along < dist) & (across < field[:, 4])
+    blocks[j] = False
+    return not blocks.any()
+
+
+def hidden_collision(history, blind_deg, half_size):
+    """Whether the robot hit an obstacle that was seen before but hidden shortly before."""
+    pose, field = history[-1]
+    if not len(field):
+        return False
+    gaps = np.hypot(*(field[:, :2] - pose[:2]).T) - field[:, 4]
+    if gaps.min() > half_size - np.abs(pose[:2]).max():
+        return False
+    seen = [visible(p, f, int(gaps.argmin()), blind_deg) for p, f in history]
+    return any(seen[:-HIDDEN_STEPS]) and not all(seen[-HIDDEN_STEPS:])
+
+
+def evaluate(run, suite, episodes, sensor="nominal", shield="trained"):
     """Run the deterministic policy and return one row per episode."""
     model, record = load_run(run)
     cfg = apply_overrides(EnvCfg(), record["env"])
     cfg = apply_overrides(cfg, {"lidar": SENSORS[sensor]})
+    if shield != "trained":
+        cfg = apply_overrides(cfg, {"shield": {"enabled": shield == "on"}})
     env = make_env(record["mode"], cfg, SUITES[suite], record.get("frames", 1))
     rows = []
     for i in range(episodes):
         seed = EVAL_SEED_START + i
         obs, _ = env.reset(seed=seed)
-        latency, done = [], False
+        latency, done, history = [], False, []
         memory, first = None, np.ones(1, dtype=bool)
         while not done:
             start = time.perf_counter()
@@ -67,11 +99,16 @@ def evaluate(run, suite, episodes, sensor="nominal"):
             first = np.zeros(1, dtype=bool)
             obs, _, terminated, truncated, info = env.step(action)
             done = terminated or truncated
+            history.append((info["robot_pose"], info["gt_obstacles"]))
         metrics = info["episode_metrics"]
+        metrics["hidden_collision"] = metrics["collision"] and hidden_collision(
+            history, cfg.lidar.blind_deg, cfg.half_size
+        )
         rows.append(
             {
                 "run": Path(run).name, "algo": record["algo"], "mode": record["mode"],
                 "train_seed": record["seed"], "suite": suite, "sensor": sensor,
+                "shield": "on" if cfg.shield.enabled else "off",
                 "eval_seed": seed,
                 **{k: float(metrics[k]) for k in METRICS},
                 "latency_ms": 1000.0 * float(np.median(latency)),
@@ -89,7 +126,7 @@ def bootstrap_ci(values, samples=5000, seed=0):
 
 def summarise(rows):
     """Mean and interval of every metric for one run on one suite."""
-    out = {k: rows[0][k] for k in ("run", "algo", "mode", "train_seed", "suite", "sensor")}
+    out = {k: rows[0][k] for k in ("run", "algo", "mode", "train_seed", "suite", "sensor", "shield")}
     out["episodes"] = len(rows)
     for key in METRICS:
         values = [row[key] for row in rows]
@@ -108,7 +145,7 @@ def aggregate(rows, samples=2000):
     spread between seeds and between episodes. With few seeds it is only a rough guide.
     """
     seeds = sorted({row["train_seed"] for row in rows})
-    out = {k: rows[0][k] for k in ("algo", "mode", "suite", "sensor")}
+    out = {k: rows[0][k] for k in ("algo", "mode", "suite", "sensor", "shield")}
     out = {"variant": variant_name(rows[0]["run"]), **out, "seeds": len(seeds)}
     rng = np.random.default_rng(0)
     groups = [[row for row in rows if row["train_seed"] == seed] for seed in seeds]
@@ -147,14 +184,20 @@ def main():
     parser.add_argument("runs", nargs="+", type=Path)
     parser.add_argument("--suites", nargs="+", choices=SUITES, default=["C0", "C1", "C2"])
     parser.add_argument("--sensors", nargs="+", choices=SENSORS, default=["nominal"])
+    parser.add_argument(
+        "--shields", nargs="+", choices=("trained", "on", "off"), default=["trained"],
+        help="shield during evaluation, default as in training",
+    )
     parser.add_argument("--episodes", type=int, default=200)
     parser.add_argument("--workers", type=int, default=3)
     parser.add_argument("--out", type=Path, default=ROOT / "runs" / "evaluation")
     args = parser.parse_args()
+    keep_awake()
 
     jobs = [
-        (run, suite, args.episodes, sensor)
+        (run, suite, args.episodes, sensor, shield)
         for run in args.runs for suite in args.suites for sensor in args.sensors
+        for shield in args.shields
     ]
     with ProcessPoolExecutor(
         min(args.workers, len(jobs)), initializer=disable_power_throttling
@@ -166,12 +209,12 @@ def main():
     write_csv(args.out / "summary.csv", table)
     groups = {}
     for rows in results:
-        key = (variant_name(rows[0]["run"]), rows[0]["suite"], rows[0]["sensor"])
+        key = (variant_name(rows[0]["run"]), *(rows[0][k] for k in ("suite", "sensor", "shield")))
         groups.setdefault(key, []).extend(rows)
     write_csv(args.out / "by_variant.csv", [aggregate(rows) for rows in groups.values()])
     for row in table:
         print(
-            f"{row['run']:22s} {row['suite']:16s} {row['sensor']:9s} success {row['success']:.3f} "
+            f"{row['run']:22s} {row['suite']:16s} {row['sensor']:9s} shield {row['shield']:3s} success {row['success']:.3f} "
             f"[{row['success_low']:.3f}, {row['success_high']:.3f}]  "
             f"collision {row['collision']:.3f}  timeout {row['timeout']:.3f}"
         )

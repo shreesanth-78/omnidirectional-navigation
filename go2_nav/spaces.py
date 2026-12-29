@@ -37,6 +37,11 @@ def scale_action(action, limits):
     return np.where(a >= 0.0, a * np.asarray(limits.high), -a * np.asarray(limits.low))
 
 
+def unscale_command(cmd, limits):
+    """Inverse of scale_action for commands within the limits."""
+    return np.where(cmd >= 0.0, cmd / np.asarray(limits.high), -cmd / np.asarray(limits.low))
+
+
 def apply_deadband(cmd, deadband):
     return np.where(np.abs(cmd) < deadband, 0.0, cmd)
 

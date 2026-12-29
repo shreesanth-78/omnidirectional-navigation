@@ -7,7 +7,8 @@ def potential(dist, cfg):
     return -cfg.k_phi * dist
 
 
-def reward_terms(cfg, dist_prev, dist, clearance, action, prev_action, success, collision, timeout):
+def reward_terms(cfg, dist_prev, dist, clearance, action, prev_action, success, collision, timeout,
+                 trimmed=0.0):
     """Return every reward term separately. The reward is their sum."""
     next_potential = potential(dist, cfg)
     if cfg.zero_terminal_potential and (success or collision):
@@ -21,4 +22,5 @@ def reward_terms(cfg, dist_prev, dist, clearance, action, prev_action, success, 
         "clearance": -cfg.k_clear * float(shortfall) ** 2,
         "smoothness": -cfg.lam_smooth * float(np.linalg.norm(action - prev_action)),
         "step": cfg.r_step,
+        "shield": -cfg.lam_shield * trimmed,
     }

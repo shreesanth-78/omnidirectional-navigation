@@ -1,7 +1,8 @@
 """Train the runs of a phase, several seeds of each variant.
 
 Phase 3 compares PPO with and without shaping and curriculum. Phase 4 compares a
-recurrent policy with a stack of the last 10 observations.
+recurrent policy with a stack of the last 10 observations. Phase 5 trains the Phase 3
+policy with the safety shield.
 
 Finished runs are skipped and interrupted runs continue from their checkpoint, so the
 same command can be repeated after a shutdown.
@@ -24,6 +25,9 @@ PHASES = {
     "phase_04": {
         "lstm": ["--algo", "recurrent_ppo", "--device", "cuda"],
         "stack10": ["--algo", "ppo", "--frames", "10"],
+    },
+    "phase_05": {
+        "shield": ["--algo", "ppo", "--shield"],
     },
 }
 

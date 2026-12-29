@@ -11,6 +11,20 @@ class _ThrottlingState(ctypes.Structure):
     _fields_ = [("version", ctypes.c_ulong), ("control", ctypes.c_ulong), ("state", ctypes.c_ulong)]
 
 
+def keep_awake():
+    """Ask Windows not to sleep when idle while this process runs.
+
+    The request ends with the process and does not change any setting. Closing the lid or
+    running on battery can still pause the computer.
+    """
+    if sys.platform != "win32":
+        return False
+    continuous, system_required = 0x80000000, 0x00000001
+    set_state = ctypes.WinDLL("kernel32").SetThreadExecutionState
+    set_state.argtypes, set_state.restype = [ctypes.c_uint], ctypes.c_uint
+    return bool(set_state(continuous | system_required))
+
+
 def disable_power_throttling():
     """Opt this process out of background throttling. Returns True if it was applied.
 
