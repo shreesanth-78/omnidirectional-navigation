@@ -86,6 +86,6 @@ gates of C0 to C3, none was promoted by the step limit.
 ## Reproduce
 
 ```powershell
-python scripts/run_ablation.py
+python scripts/run_ablation.py phase_03
 python scripts/evaluate.py (Get-ChildItem runs/phase_03 -Directory).FullName --suites C1 C2 C3 C4 heldout_chaser heldout_erratic --workers 6 --out docs/results/phase_03
 ```

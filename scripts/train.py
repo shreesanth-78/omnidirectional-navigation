@@ -23,6 +23,7 @@ sys.path.insert(0, str(ROOT))
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
+from sb3_contrib import RecurrentPPO  # noqa: E402
 from stable_baselines3 import DQN, PPO  # noqa: E402
 from stable_baselines3.common.callbacks import BaseCallback, CallbackList  # noqa: E402
 from stable_baselines3.common.logger import configure  # noqa: E402
@@ -32,12 +33,15 @@ from go2_nav.config import EnvCfg, apply_overrides, load_env_cfg  # noqa: E402
 from go2_nav.curriculum import (  # noqa: E402
     EVAL_SEED_START, STAGES, CurriculumCallback, CurriculumManager, Gate, curriculum_up_to,
 )
+from go2_nav.policies import FastLstmPolicy  # noqa: E402
+from go2_nav.power import disable_power_throttling  # noqa: E402
 from go2_nav.wrappers import ACTION_MODES, make_env  # noqa: E402
 
 N_ENVS = 8
 NETWORK = [256, 256]
 CHECKPOINT_EVERY = 100_000
-ALGORITHMS = {"dqn": DQN, "ppo": PPO}
+ALGORITHMS = {"dqn": DQN, "ppo": PPO, "recurrent_ppo": RecurrentPPO}
+POLICIES = {"dqn": "MlpPolicy", "ppo": "MlpPolicy", "recurrent_ppo": FastLstmPolicy}
 HYPERPARAMETERS = {
     "dqn": dict(
         learning_rate=3e-4, buffer_size=200_000, learning_starts=10_000, batch_size=128,
@@ -49,6 +53,11 @@ HYPERPARAMETERS = {
         learning_rate=3e-4, n_steps=1024, batch_size=512, n_epochs=10, gae_lambda=0.95,
         clip_range=0.2, ent_coef=0.005,
         policy_kwargs=dict(net_arch=NETWORK, log_std_init=-0.5),
+    ),
+    "recurrent_ppo": dict(
+        learning_rate=3e-4, n_steps=1024, batch_size=512, n_epochs=10, gae_lambda=0.95,
+        clip_range=0.2, ent_coef=0.005,
+        policy_kwargs=dict(net_arch=NETWORK, log_std_init=-0.5, lstm_hidden_size=128),
     ),
 }
 
@@ -121,7 +130,9 @@ class Checkpoint(BaseCallback):
             "monitor": (self.training_env.episode_returns, self.training_env.episode_lengths),
             "manager": self.manager,
             "episode_log_bytes": self.episode_log.size(),
+            "lstm": getattr(self.model, "_last_lstm_states", None),
             "random": (random.getstate(), np.random.get_state(), torch.get_rng_state()),
+            "random_gpu": torch.cuda.get_rng_state() if self.model.device.type == "cuda" else None,
         }
         partial = self.path.with_suffix(".partial")
         partial.write_bytes(pickle.dumps(state))
@@ -137,12 +148,13 @@ def git_state():
     return {"commit": git("rev-parse", "HEAD"), "uncommitted_changes": bool(git("status", "--porcelain"))}
 
 
-def make_vec_env(mode, cfg, stage):
-    return VecMonitor(DummyVecEnv([lambda: make_env(mode, cfg, stage)] * N_ENVS))
+def make_vec_env(mode, cfg, stage, frames):
+    return VecMonitor(DummyVecEnv([lambda: make_env(mode, cfg, stage, frames)] * N_ENVS))
 
 
 def train(algo, mode, seed, steps, out, last_stage="C2", cfg=None, hyperparameters=None,
-          curriculum=True, resume=False, checkpoint_every=CHECKPOINT_EVERY):
+          curriculum=True, resume=False, checkpoint_every=CHECKPOINT_EVERY, frames=1,
+          device="cpu"):
     """Train one policy, save it with its settings and return the model.
 
     Without the curriculum the whole run uses the last stage.
@@ -155,9 +167,10 @@ def train(algo, mode, seed, steps, out, last_stage="C2", cfg=None, hyperparamete
     out.mkdir(parents=True, exist_ok=True)
     checkpoint_path = out / "checkpoint.pkl"
     record = {
-        "algo": algo, "mode": mode, "seed": seed, "steps": steps, "last_stage": last_stage,
+        "algo": algo, "mode": mode, "frames": frames, "seed": seed, "steps": steps, "last_stage": last_stage,
         "curriculum": curriculum, "shaping": cfg.reward.k_phi != 0.0,
-        "n_envs": N_ENVS, "hyperparameters": settings, "env": dataclasses.asdict(cfg),
+        "n_envs": N_ENVS, "device": device, "hyperparameters": settings,
+        "env": dataclasses.asdict(cfg),
         "git": git_state(), "torch": torch.__version__,
     }
     record = json.loads(json.dumps(record))
@@ -175,32 +188,36 @@ def train(algo, mode, seed, steps, out, last_stage="C2", cfg=None, hyperparamete
     stages, gates = curriculum_up_to(last_stage)
     if not curriculum:
         stages, gates = stages[-1:], (Gate(),)
-    env = make_vec_env(mode, cfg, stages[0])
+    env = make_vec_env(mode, cfg, stages[0], frames)
     if resume:
         # The checkpoint is a pickle written by this script. Never load one from elsewhere.
         state = pickle.loads(checkpoint_path.read_bytes())
         env.unwrapped.envs = pickle.loads(state["env"])
         model = ALGORITHMS[algo].load(
-            io.BytesIO(state["model"]), env=env, device="cpu", force_reset=False
+            io.BytesIO(state["model"]), env=env, device=device, force_reset=False
         )
         manager = state["manager"]
         log = EpisodeLog(out / "episodes.csv", state["episode_log_bytes"])
         log_dir = out / f"resumed_{model.num_timesteps}"
     else:
-        model = ALGORITHMS[algo]("MlpPolicy", env, seed=seed, device="cpu", **settings)
+        model = ALGORITHMS[algo](POLICIES[algo], env, seed=seed, device=device, **settings)
         manager = CurriculumManager(stages, gates)
         log = EpisodeLog(out / "episodes.csv")
         log_dir = out
     model.set_logger(configure(str(log_dir), ["csv", "tensorboard"]))
     callbacks = [CurriculumCallback(manager), log]
-    if algo == "ppo":
+    if algo != "dqn":
         callbacks.append(Checkpoint(checkpoint_path, checkpoint_every, manager, log))
     if resume:
         env.episode_returns, env.episode_lengths = state["monitor"]
+        if state["lstm"] is not None:
+            model._last_lstm_states = state["lstm"]
         python_state, numpy_state, torch_state = state["random"]
         random.setstate(python_state)
         np.random.set_state(numpy_state)
         torch.set_rng_state(torch_state)
+        if state["random_gpu"] is not None:
+            torch.cuda.set_rng_state(state["random_gpu"])
     start, first_step = time.time(), model.num_timesteps
     model.learn(
         steps - first_step, callback=CallbackList(callbacks), reset_num_timesteps=not resume
@@ -224,19 +241,23 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--steps", type=int, default=1_500_000)
     parser.add_argument("--last-stage", choices=[s.name for s in STAGES], default="C2")
+    parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
+    parser.add_argument("--frames", type=int, default=1, help="observations joined as input")
     parser.add_argument("--no-curriculum", action="store_true", help="train on the last stage only")
     parser.add_argument("--no-shaping", action="store_true", help="remove the shaping reward")
     parser.add_argument("--resume", action="store_true", help="continue from the checkpoint, if any")
     parser.add_argument("--config", type=Path, help="yaml file with environment overrides")
     parser.add_argument("--out", type=Path, help="default: runs/<algo>_<mode>_seed<seed>")
     args = parser.parse_args()
+    disable_power_throttling()
     out = args.out or ROOT / "runs" / f"{args.algo}_{args.mode}_seed{args.seed}"
     cfg = load_env_cfg(args.config) if args.config else EnvCfg()
     if args.no_shaping:
         cfg = apply_overrides(cfg, {"reward": {"k_phi": 0.0}})
     train(
         args.algo, args.mode, args.seed, args.steps, out, args.last_stage, cfg,
-        curriculum=not args.no_curriculum, resume=args.resume,
+        curriculum=not args.no_curriculum, resume=args.resume, frames=args.frames,
+        device=args.device,
     )
     print((out / "training.json").read_text(encoding="utf-8"))
 

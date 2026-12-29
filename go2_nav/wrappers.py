@@ -1,4 +1,6 @@
-"""Action wrappers for the two baselines."""
+"""Action wrappers for the two baselines and an observation history wrapper."""
+
+from collections import deque
 
 import gymnasium as gym
 import numpy as np
@@ -48,6 +50,27 @@ class DiffDriveWrapper(gym.ActionWrapper):
         return np.array([forward, 0.0, a[1]], dtype=np.float32)
 
 
+class FrameStackWrapper(gym.ObservationWrapper):
+    """Join the last observations, oldest first, as an alternative to memory."""
+
+    def __init__(self, env, frames):
+        super().__init__(env)
+        space = env.observation_space
+        self.frames = deque(maxlen=frames)
+        self.observation_space = spaces.Box(
+            np.tile(space.low, frames), np.tile(space.high, frames), dtype=space.dtype
+        )
+
+    def reset(self, **kwargs):
+        obs, info = self.env.reset(**kwargs)
+        self.frames.extend([obs] * self.frames.maxlen)
+        return np.concatenate(self.frames), info
+
+    def observation(self, observation):
+        self.frames.append(observation)
+        return np.concatenate(self.frames)
+
+
 ACTION_MODES = {
     "omni": lambda env: env,
     "diff": DiffDriveWrapper,
@@ -55,8 +78,9 @@ ACTION_MODES = {
 }
 
 
-def make_env(mode, cfg=None, stage=None):
+def make_env(mode, cfg=None, stage=None, frames=1):
     """Create the environment with the action interface of a results row."""
     from .envs import Go2Nav2DEnv
 
-    return ACTION_MODES[mode](Go2Nav2DEnv(cfg, stage))
+    env = ACTION_MODES[mode](Go2Nav2DEnv(cfg, stage))
+    return FrameStackWrapper(env, frames) if frames > 1 else env

@@ -13,7 +13,9 @@ from go2_nav.curriculum import (
 from go2_nav.envs import Go2Nav2DEnv
 from go2_nav.lidar import Lidar
 from go2_nav.obstacles import KINDS, ObstacleField
-from go2_nav.wrappers import DEFAULT_ACTION_TABLE, DiffDriveWrapper, DiscreteActionWrapper
+from go2_nav.wrappers import (
+    DEFAULT_ACTION_TABLE, DiffDriveWrapper, DiscreteActionWrapper, FrameStackWrapper,
+)
 
 NO_NOISE = LidarCfg(noise=False)
 
@@ -288,6 +290,20 @@ def test_diff_drive_wrapper():
         expected = (np.clip(a0, -1, 1) + 1) / 2
         assert vy == 0.0 and wz == pytest.approx(-0.5)
         assert vx == pytest.approx(expected if expected >= 0.3 else 0.0, abs=1e-6)
+
+
+def test_frame_stack_keeps_recent_observations_in_order():
+    plain, stacked = Go2Nav2DEnv(stage="C3"), FrameStackWrapper(Go2Nav2DEnv(stage="C3"), 3)
+    first, _ = plain.reset(seed=4)
+    obs, _ = stacked.reset(seed=4)
+    np.testing.assert_array_equal(obs, np.tile(first, 3))
+    history = [first] * 3
+    for action in np.random.default_rng(0).uniform(-1, 1, (5, 3)):
+        history.append(plain.step(action)[0])
+        obs = stacked.step(action)[0]
+        np.testing.assert_array_equal(obs, np.concatenate(history[-3:]))
+        assert stacked.observation_space.contains(obs)
+    np.testing.assert_array_equal(stacked.reset(seed=4)[0], np.tile(first, 3))
 
 
 # 11. Curriculum

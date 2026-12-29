@@ -5,6 +5,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import torch
+from sb3_contrib.common.recurrent.policies import RecurrentActorCriticPolicy
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
@@ -13,6 +15,8 @@ from train import train  # noqa: E402
 
 from go2_nav.config import EnvCfg, apply_overrides  # noqa: E402
 from go2_nav.curriculum import EVAL_SEED_START, curriculum_up_to  # noqa: E402
+from go2_nav.policies import FastLstmPolicy  # noqa: E402
+from go2_nav.power import disable_power_throttling  # noqa: E402
 
 SHORT = {
     "dqn": dict(learning_starts=200, batch_size=32),
@@ -43,11 +47,21 @@ def test_training_and_evaluation_are_reproducible(tmp_path, algo, mode):
     assert total == pytest.approx(1.0, abs=1e-3)
 
 
-def test_resumed_run_equals_uninterrupted_run(tmp_path):
+@pytest.mark.parametrize(
+    "algo, frames, device",
+    [
+        ("ppo", 1, "cpu"), ("ppo", 3, "cpu"), ("recurrent_ppo", 1, "cpu"),
+        pytest.param(
+            "recurrent_ppo", 1, "cuda",
+            marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU"),
+        ),
+    ],
+)
+def test_resumed_run_equals_uninterrupted_run(tmp_path, algo, frames, device):
     def run(name, **kwargs):
         return train(
-            "ppo", "omni", 5, 4096, tmp_path / name, "C4", hyperparameters=SHORT["ppo"],
-            checkpoint_every=2500, **kwargs,
+            algo, "omni", 5, 4096, tmp_path / name, "C4", hyperparameters=SHORT["ppo"],
+            checkpoint_every=2500, frames=frames, device=device, **kwargs,
         )
 
     whole = run("whole")
@@ -64,6 +78,28 @@ def test_resumed_run_equals_uninterrupted_run(tmp_path):
     assert logs[0] == logs[1]
     with pytest.raises(ValueError):
         run("cut", resume=True, curriculum=False)
+    for sensor in ("nominal", "blind_90", "delay_3"):
+        rows = [evaluate(tmp_path / name, "C1", 2, sensor) for name in ("whole", "cut")]
+        assert [r["return"] for r in rows[0]] == [r["return"] for r in rows[1]]
+
+
+def test_fast_lstm_pass_matches_library():
+    torch.manual_seed(0)
+    lstm = torch.nn.LSTM(6, 8)
+    features = torch.randn(5 * 20, 6)
+    for inner_start in (False, True):
+        starts = torch.zeros(5, 20)
+        starts[[0, 2, 3], 0] = 1.0
+        starts[1, 7] = float(inner_start)
+        states = (torch.randn(1, 5, 8), torch.randn(1, 5, 8))
+        slow = RecurrentActorCriticPolicy._process_sequence(features, states, starts.flatten(), lstm)
+        fast = FastLstmPolicy._process_sequence(features, states, starts.flatten(), lstm)
+        for a, b in zip((slow[0], *slow[1]), (fast[0], *fast[1])):
+            torch.testing.assert_close(a, b, atol=1e-6, rtol=1e-5)
+
+
+def test_power_throttling_is_disabled_on_windows():
+    assert disable_power_throttling() == (sys.platform == "win32")
 
 
 def test_ablation_switches(tmp_path):
@@ -91,7 +127,7 @@ def test_aggregate_averages_over_seeds():
     rows = [
         {
             "run": f"full_seed{seed}", "algo": "ppo", "mode": "omni", "suite": "C4",
-            "train_seed": seed, "latency_ms": 1.0,
+            "sensor": "nominal", "train_seed": seed, "latency_ms": 1.0,
             **{k: float(rng.random() < rate) for k in METRICS},
         }
         for seed, rate in enumerate((0.2, 0.5, 0.8))
