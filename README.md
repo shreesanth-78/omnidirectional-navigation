@@ -44,8 +44,8 @@ hide behind others.
 
 We do not write rules such as "if something is close, turn left". The robot learns by trial
 and error in a simulator, which is called **reinforcement learning**. It gets points for
-reaching the goal and loses points for collisions. After millions of attempts it has learned
-which movements work.
+reaching the goal and loses points for collisions. After tens of thousands of attempts it
+has learned which movements work.
 
 ### Words used in this README
 
@@ -123,11 +123,11 @@ zeros in those slots, so they can be compared fairly.
 ### 3.2 Reward
 
 ```math
-r_t = r_{goal} + r_{collision} + r_{timeout} + \big[\gamma\,\Phi(s_{t+1}) - \Phi(s_t)\big] - c_{clearance} - 0.05\,\lVert a_t - a_{t-1}\rVert - 0.45\,\lVert u_{safe} - u_{raw}\rVert - 0.01
+r_t = r_{\text{goal}} + r_{\text{collision}} + r_{\text{timeout}} + \big[\gamma\,\Phi(s_{t+1}) - \Phi(s_t)\big] - c_{\text{clearance}} - 0.05\,\lVert a_t - a_{t-1}\rVert - 0.45\,\lVert u_{\text{safe}} - u_{\text{raw}}\rVert - 0.01
 ```
 
 - Goal +10, collision -10, timeout -2.
-- **Shaping.** The potential is $\Phi(s) = -0.5\,d_{goal}$ with $\gamma = 0.99$. Moving closer to
+- **Shaping.** The potential is $\Phi(s) = -0.5 \cdot d_{\text{goal}}$ with $\gamma = 0.99$. Moving closer to
   the goal gives a small reward at once, instead of only at the end. This form is known to
   leave the best behaviour essentially unchanged.
 - **Clearance.** A penalty that grows when the robot gets closer than 0.5 m to something.
@@ -168,7 +168,7 @@ The shield is based on control barrier functions. For each LiDAR sector $i$ with
 and distance $d_i$, the speed toward it is limited:
 
 ```math
-n_i \cdot (v_x, v_y) \le \alpha\,(d_i - r_{safe}), \qquad \alpha = 2\ \mathrm{s^{-1}},\quad r_{safe} = 0.6\ \mathrm{m}
+n_i \cdot (v_x, v_y) \le \alpha\,(d_i - r_{\text{safe}}), \qquad \alpha = 2\ \mathrm{s^{-1}},\quad r_{\text{safe}} = 0.6\ \mathrm{m}
 ```
 
 The closer an obstacle is, the slower the robot may approach it. The command is changed as
