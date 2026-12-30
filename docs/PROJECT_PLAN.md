@@ -237,6 +237,7 @@ Promotion uses the last 100 training episodes after the minimum steps, or is for
 ### Phase 9: physics validation (week 10)
 - Goal: show the commands work with a real Go2 gait.
 - Design: in Isaac Lab (separate Python environment, because it pins its own versions) load a frozen Go2 velocity-tracking policy (check the exact task name for your installed version), feed it the (vx, vy, wz) commands, and replay the best policies on a few scenes.
+- Changed: MuJoCo is used instead of Isaac Lab, which needs more memory than the laptop has, see docs/phase_09_results.md.
 - Exit gate: success rate and tracking error of the command in the physics simulator for rows 3, 5 and 9 on a small set of scenes.
 - Branch `phase-09-physics-check`. Commits "Add physics simulator bridge", "Run physics validation scenes". Tag `phase-09-done`.
 - Fallback: keep the 2D model and randomise tracking lag, deadband and latency, and report this as a sim-to-sim robustness test. Say clearly in the report that no physics validation was done.
