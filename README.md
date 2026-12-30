@@ -6,7 +6,7 @@ ingredients really help. The result is a
 [prediction-aware safe navigation framework](#2-the-proposed-framework) for quadruped robots.
 
 **Current result:** in dense traffic with 8 to 12 moving obstacles the robot reaches its goal
-in **94% of episodes**, up from 79% without the safety shield and motion prediction. All
+in **95% of episodes**, up from 79% without the safety shield and motion prediction. All
 results so far come from a **2D simulation**. The real robot and a 3D physics simulator have
 not been used yet.
 
@@ -83,25 +83,36 @@ What characterises the framework:
 3. **Every part has to prove its value.** Parts are added one at a time and tested with the same
    episodes. A part that does not help, such as the LSTM, is left out.
 
-### Next step: a shield that knows how sure it is
+### The predictive shield
 
-The present shield reacts to where obstacles are **now**. In Phase 8 it will also use where they
-are expected to be, and keep more distance when the prediction is uncertain:
+The first shield reacts to where obstacles are **now**. The predictive shield also uses where
+they are expected to be, and keeps more distance when the prediction is uncertain. For each
+tracked obstacle $j$ and each time $h$ of 0.25, 0.5 and 1.0 seconds:
 
 ```math
-n_i \cdot (v_x, v_y) \le \alpha\,\big(\hat{d}_i - r_{\text{safe}} - k\,\sigma_i\big)
+u_{jh} \cdot (v_x, v_y) \le \frac{\lVert \hat{p}_{jh} \rVert - R_j - r_{\text{safe}} - k\,\sigma_{jh}}{h}
 ```
 
-Here $\hat{d}_i$ is the predicted distance in direction $i$, $\sigma_i$ is the uncertainty of that
-prediction and $k$ sets how careful the robot is. This is the main algorithmic idea that we
-want to contribute.
+Here $\hat{p}_{jh}$ is the predicted position relative to the robot, $u_{jh}$ the direction
+toward it, $R_j$ the radius of the obstacle, $\sigma_{jh}$ the uncertainty of the prediction and
+$k = 1$ sets how careful the robot is. The limits from the measured distances stay in force.
+
+What the tests show ([details](docs/phase_08_results.md)):
+
+- **It clearly helps when the sensors are slow.** With LiDAR data that is 0.3 s old, collisions
+  fall from 11% to 7% in dense traffic and from 24% to 14% with erratic obstacles.
+- **With current sensors** it keeps more distance, but success in dense traffic stays the same
+  and the robot needs about 23% more time.
+- **Chasing obstacles catch the robot more often**, in 77% instead of 67% of episodes.
+- **The benefit comes from the predicted positions.** The uncertainty margin has not shown a
+  clear benefit so far.
 
 ### Status
 
 | Part | Status |
 |---|---|
 | Omnidirectional policy, shield in training, tracking and prediction | working in 2D simulation, 94% success in dense traffic |
-| Uncertainty-aware predictive shield | **planned, not built or tested yet** (Phase 8) |
+| Predictive shield with uncertainty margin | working in 2D simulation, helps with delayed sensors, benefit of the margin not shown |
 | Test with a walking Go2 in 3D simulation | planned (Phase 9) |
 
 The building blocks (PPO, control barrier functions, Kalman filter) are established methods, see
@@ -119,7 +130,8 @@ Ten times per second:
 2. **Predict.** A predictor estimates where each obstacle will be in 0.25, 0.5 and 1.0 seconds.
 3. **Decide.** The policy reads all of this and the goal, and chooses three speeds: forwards
    or backwards (vx), sideways (vy) and turning (wz).
-4. **Protect.** The shield reduces speeds that lead toward a close obstacle.
+4. **Protect.** The shield reduces speeds that lead toward an obstacle that is close now or
+   is expected to be close soon.
 5. **Move.** The robot carries out the command. For now this is a simple motion model with a
    delay and speed limits. The plan is to pass the command to a pre-trained Go2 walking
    controller, which moves the legs.
@@ -221,8 +233,9 @@ n_i \cdot (v_x, v_y) \le \alpha\,(d_i - r_{\text{safe}}), \qquad \alpha = 2\ \ma
 
 The closer an obstacle is, the slower the robot may approach it. The command is changed as
 little as possible until all 36 limits hold. The shield is active during training, so the
-policy learns to work with it. It is a strong safeguard and not a guarantee, because it reacts
-to measured distances and does not yet know how obstacles move.
+policy learns to work with it. The [predictive shield](#the-predictive-shield) adds limits for
+the predicted positions of the obstacles. Both are strong safeguards and not guarantees,
+because predictions can be wrong and obstacles can be faster than the robot.
 
 ### 4.7 Tracking and prediction
 
@@ -259,8 +272,17 @@ The predicted circles are drawn into the same 36 sectors as the LiDAR, so the po
 | with LSTM memory | 74% | 64% | 23% | [Phase 4](docs/phase_04_results.md) |
 | with shield | 86% | 79% | 28% | [Phase 5](docs/phase_05_results.md) |
 | with shield and constant-velocity prediction | 94% | 87% | 28% | [Phase 6](docs/phase_06_results.md) |
-| with shield and learned prediction | **94%** | **88%** | **33%** | [Phase 7](docs/phase_07_results.md) |
-| *same policies with the true future (oracle)* | *94%* | *92%* | *34%* | [Phase 7](docs/phase_07_results.md) |
+| with shield and learned prediction | 94% | 88% | **33%** | [Phase 7](docs/phase_07_results.md) |
+| with predictive shield and learned prediction | **95%** | **90%** | 23% | [Phase 8](docs/phase_08_results.md) |
+| *learned prediction replaced by the true future (oracle)* | *94%* | *92%* | *34%* | [Phase 7](docs/phase_07_results.md) |
+
+With LiDAR data that is 0.3 s old the predictive shield makes a clear difference:
+
+| Version, delayed sensors | Dense traffic (C4) | Erratic obstacles | Chasing obstacles |
+|---|---|---|---|
+| with shield | 76% | 64% | 25% |
+| with shield and learned prediction | 89% | 76% | **30%** |
+| with predictive shield and learned prediction | **94%** | **86%** | 26% |
 
 The two baselines were trained with one seed and only up to stage C2, where DQN reaches 96% and
 the PPO that cannot move sideways 95% ([Phase 2](docs/baseline_results.md)). They cannot be
@@ -279,7 +301,10 @@ compared with the table above yet. That comparison is part of Phase 10.
 - **A better predictor did not make a clearly better robot.** The learned predictor is 7% more
   accurate in dense traffic, but success stays about the same. Even the true future does not
   help there, so something else limits the robot.
-- **Chasing obstacles remain unsolved.** About two thirds of these episodes end in a collision.
+- **Looking ahead in the shield pays off when sensors are slow.** With current sensors it only
+  makes the robot more careful and slower.
+- **Chasing obstacles remain unsolved.** Two thirds to three quarters of these episodes end in a
+  collision, and the predictive shield makes it worse because the robot slows down.
   Chasers can be faster than the robot and are never seen in training.
 
 ## 7. Limits
@@ -370,7 +395,7 @@ docs/                    plan, results of each phase, figures and tables
 - [x] **Phase 5: safety shield.** Trained with the shield switched on ([results](docs/phase_05_results.md))
 - [x] **Phase 6: tracking and prediction.** Kalman tracker, constant velocity ([results](docs/phase_06_results.md))
 - [x] **Phase 7: learned predictor and oracle.** Fair comparison with constant velocity ([results](docs/phase_07_results.md))
-- [ ] **Phase 8: predictive shield.** The shield also uses predicted positions and their uncertainty ([idea](#2-the-proposed-framework))
+- [x] **Phase 8: predictive shield.** The shield also uses predicted positions and their uncertainty ([results](docs/phase_08_results.md))
 
 **Validation and release**
 

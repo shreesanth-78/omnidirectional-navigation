@@ -77,7 +77,7 @@ def draw_architecture(path):
     box(3.0, 2.2, 2.2, 1.1, "Robot state", "goal, velocity,\nlast command", "sense")
     box(9.3, 2.35, 1.65, 3.9, "Observation", "153 values\n\nLiDAR 36\n\npredicted\n3 x 36\n\ngoal 3\nvelocity 3\ncommand 3", "sense")
     box(11.5, 3.45, 1.75, 1.4, "PPO policy", "neural network,\nchooses the speeds\nvx, vy, wz", "decide")
-    box(13.8, 3.45, 1.85, 1.4, "Safety shield", "trims commands\ntoward close\nobstacles", "decide")
+    box(13.8, 3.45, 1.85, 1.4, "Safety shield", "trims commands\ntoward close and\npredicted obstacles", "decide")
     box(11.5, 0.35, 4.15, 1.2, "Robot", "now: velocity model with lag and limits\nplanned (Phase 9): Go2 walking controller", "world")
     box(5.0, 0.35, 3.75, 1.4, "Training only", "reward: goal, progress,\nclearance, smooth motion\ncurriculum C0 to C4, easy to hard", "world", dashed=True)
 
@@ -93,6 +93,8 @@ def draw_architecture(path):
     arrow([(13.25, 4.15), (13.8, 4.15)])
     arrow([(4.1, 6.25), (4.1, 6.85), (14.72, 6.85), (14.72, 4.85)],
           "measured distances for the shield", (9.4, 6.85))
+    arrow([(7.82, 4.85), (7.82, 6.52), (14.2, 6.52), (14.2, 4.85)],
+          "predicted positions and uncertainty", (12.4, 6.52))
     arrow([(14.72, 3.45), (14.72, 1.55)], "safe command", (14.72, 2.5))
     arrow([(11.5, 0.95), (10.4, 0.95), (10.4, 0.12), (1.25, 0.12), (1.25, 2.35)],
           "robot moves, obstacles react", (3.0, 0.12))
@@ -107,6 +109,7 @@ ROWS = (
     ("+ safety shield", "phase_05", "shield", None),
     ("+ constant-velocity prediction", "phase_06", "cv", None),
     ("+ learned prediction", "phase_07", "nn", "nn"),
+    ("+ predictive shield", "phase_08", "pshield", "nn"),
     ("true future (oracle, test only)", "phase_07", "nn", "oracle"),
 )
 PANELS = (
@@ -126,6 +129,7 @@ def draw_results(path):
                 if r["variant"] == variant and r["suite"] == suite
                 and r.get("sensor", "nominal") == "nominal"
                 and (phase != "phase_05" or r["shield"] == "on")
+                and (phase != "phase_08" or r["shield"] == "predictive")
                 and (prediction is None or r["prediction"] == prediction)
             )
             mean, low, high = (100 * float(row[f"success{k}"]) for k in ("", "_low", "_high"))
