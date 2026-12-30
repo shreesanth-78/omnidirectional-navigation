@@ -129,11 +129,14 @@ ACTION_MODES = {
 }
 
 
-def make_env(mode, cfg=None, stage=None, frames=1):
-    """Create the environment with the action interface of a results row."""
+def make_env(mode, cfg=None, stage=None, frames=1, base=None):
+    """Create the environment with the action interface of a results row.
+
+    base is another class of base environment, such as the walking robot.
+    """
     from .envs import Go2Nav2DEnv
 
-    env = Go2Nav2DEnv(cfg, stage)
+    env = (base or Go2Nav2DEnv)(cfg, stage)
     if env.cfg.prediction.kind != "none":
         env = PredictionWrapper(env)
     elif env.cfg.shield.enabled and env.cfg.shield.predictive:
