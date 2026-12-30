@@ -229,7 +229,7 @@ Promotion uses the last 100 training episodes after the minimum steps, or is for
 
 ### Phase 8: predictive inputs and predictive shield (week 9)
 - Goal: row 9.
-- Design: the shield also uses predicted sectors with margin r_safe + k * sigma (sigma from the learned predictor, or a fixed error quantile for constant velocity). Train with predicted inputs, never with oracle inputs.
+- Design: the shield also uses predicted sectors with margin r_safe + k * sigma (sigma from the learned predictor, or a fixed error quantile for constant velocity). Train with predicted inputs, never with oracle inputs. Changed after tuning: the limits apply per tracked obstacle and not per sector, see docs/phase_08_results.md.
 - Exit gate: row 9 trained for three seeds, intervention rate and clearance compared with row 5.
 - Branch `phase-08-predictive-shield`. Commits "Add predicted sectors to shield", "Add uncertainty margin", "Train predictive shield policy". Tag `phase-08-done`.
 - Fallback: use the fixed-quantile margin if the learned uncertainty is poorly calibrated.
