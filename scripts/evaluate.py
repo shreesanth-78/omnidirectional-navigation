@@ -17,7 +17,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from go2_nav.config import EnvCfg, apply_overrides  # noqa: E402
+from go2_nav.config import PREDICTIVE_SHIELD_OVERRIDES, EnvCfg, apply_overrides  # noqa: E402
 from go2_nav.curriculum import EVAL_SEED_START, SUITES  # noqa: E402
 from go2_nav.power import disable_power_throttling, keep_awake  # noqa: E402
 from go2_nav.predictor import fingerprint  # noqa: E402
@@ -29,6 +29,13 @@ SENSORS = {
     "nominal": {},
     "blind_90": {"blind_deg": 90.0},
     "delay_3": {"delay": 3},
+}
+# Shields that can replace the one used in training.
+SHIELDS = {
+    "off": {"shield": {"enabled": False, "predictive": False}},
+    "on": {"shield": {"enabled": True, "predictive": False}},
+    "predictive": {"shield": {"enabled": True, **PREDICTIVE_SHIELD_OVERRIDES["shield"]}},
+    "no_margin": {"shield": {"enabled": True, "predictive": True, "k_sigma": 0.0}},
 }
 METRICS = (
     "success", "collision", "timeout", "min_clearance", "path_len", "time", "mean_jerk", "return",
@@ -51,6 +58,14 @@ def load_run(run):
     return model, record
 
 
+def shield_name(cfg):
+    if not cfg.enabled:
+        return "off"
+    if not cfg.predictive:
+        return "on"
+    return "predictive" if cfg.k_sigma else "no_margin"
+
+
 def hidden_collision(history, blind_deg, half_size):
     """Whether the robot hit an obstacle that was seen before but hidden shortly before."""
     pose, field = history[-1]
@@ -69,7 +84,7 @@ def evaluate(run, suite, episodes, sensor="nominal", shield="trained", predictio
     cfg = apply_overrides(EnvCfg(), record["env"])
     cfg = apply_overrides(cfg, {"lidar": SENSORS[sensor]})
     if shield != "trained":
-        cfg = apply_overrides(cfg, {"shield": {"enabled": shield == "on"}})
+        cfg = apply_overrides(cfg, SHIELDS[shield])
     if prediction != "trained":
         cfg = apply_overrides(cfg, {"prediction": {"kind": prediction}})
     if cfg.prediction.kind == "nn" and record.get("predictor", fingerprint()) != fingerprint():
@@ -99,7 +114,7 @@ def evaluate(run, suite, episodes, sensor="nominal", shield="trained", predictio
             {
                 "run": Path(run).name, "algo": record["algo"], "mode": record["mode"],
                 "train_seed": record["seed"], "suite": suite, "sensor": sensor,
-                "shield": "on" if cfg.shield.enabled else "off",
+                "shield": shield_name(cfg.shield),
                 "prediction": cfg.prediction.kind, "eval_seed": seed,
                 **{k: float(metrics[k]) for k in METRICS},
                 "latency_ms": 1000.0 * float(np.median(latency)),
@@ -176,7 +191,7 @@ def main():
     parser.add_argument("--suites", nargs="+", choices=SUITES, default=["C0", "C1", "C2"])
     parser.add_argument("--sensors", nargs="+", choices=SENSORS, default=["nominal"])
     parser.add_argument(
-        "--shields", nargs="+", choices=("trained", "on", "off"), default=["trained"],
+        "--shields", nargs="+", choices=("trained", *SHIELDS), default=["trained"],
         help="shield during evaluation, default as in training",
     )
     parser.add_argument(
@@ -209,7 +224,7 @@ def main():
     write_csv(args.out / "by_variant.csv", [aggregate(rows) for rows in groups.values()])
     for row in table:
         print(
-            f"{row['run']:22s} {row['suite']:16s} {row['sensor']:9s} shield {row['shield']:3s} prediction {row['prediction']:6s} success {row['success']:.3f} "
+            f"{row['run']:22s} {row['suite']:16s} {row['sensor']:9s} shield {row['shield']:10s} prediction {row['prediction']:6s} success {row['success']:.3f} "
             f"[{row['success_low']:.3f}, {row['success_high']:.3f}]  "
             f"collision {row['collision']:.3f}  timeout {row['timeout']:.3f}"
         )

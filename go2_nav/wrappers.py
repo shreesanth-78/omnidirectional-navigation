@@ -7,6 +7,7 @@ import numpy as np
 from gymnasium import spaces
 
 from .lidar import cast_rays
+from .predictor import deviations
 from .spaces import HORIZONS, N_SECTORS, PRED
 from .tracking import PREDICTORS, Detector, Tracker
 
@@ -88,7 +89,16 @@ class PredictionWrapper(gym.ObservationWrapper):
             for centres in self.predicted
         ]
         observation[PRED] = np.minimum(np.concatenate(sectors) / r_max, 1.0)
+        if base.cfg.shield.enabled and base.cfg.shield.predictive:
+            base.predicted_limits = self._shield_limits(base, radius)
         return observation
+
+    def _shield_limits(self, base, radius):
+        """Speed limits toward the predicted obstacles in the body frame."""
+        cos, sin = np.cos(base.yaw), np.sin(base.yaw)
+        centres = (self.predicted - base.pos) @ np.array([[cos, -sin], [sin, cos]])
+        std = deviations(self.tracker, self.cfg.kind)
+        return base.shield.track_limits(centres, radius, std, HORIZONS)
 
 
 class FrameStackWrapper(gym.ObservationWrapper):
@@ -126,5 +136,7 @@ def make_env(mode, cfg=None, stage=None, frames=1):
     env = Go2Nav2DEnv(cfg, stage)
     if env.cfg.prediction.kind != "none":
         env = PredictionWrapper(env)
+    elif env.cfg.shield.enabled and env.cfg.shield.predictive:
+        raise ValueError("The predictive shield needs a predictor")
     env = ACTION_MODES[mode](env)
     return FrameStackWrapper(env, frames) if frames > 1 else env

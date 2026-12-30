@@ -37,6 +37,8 @@ class Go2Nav2DEnv(gym.Env):
         self.lidar = Lidar(self.cfg.lidar, self.cfg.half_size)
         limits = self.cfg.limits
         self.shield = Shield(self.cfg.shield, limits)
+        # Filled by the prediction wrapper when the shield uses predictions.
+        self.predicted_limits = None
         self._vel_scale = np.maximum(np.abs(limits.low), np.abs(limits.high))
         self._acc_step = np.asarray(limits.acc) * self.cfg.dt
         self._alpha = 1.0 - math.exp(-self.cfg.dt / limits.tau)
@@ -116,7 +118,9 @@ class Go2Nav2DEnv(gym.Env):
         )
         self.cmd, trimmed = raw_cmd, 0.0
         if cfg.shield.enabled:
-            safe_cmd = self.shield.filter(raw_cmd, self.sectors * cfg.lidar.r_max)
+            safe_cmd = self.shield.filter(
+                raw_cmd, self.sectors * cfg.lidar.r_max, self.predicted_limits
+            )
             trimmed = float(np.linalg.norm(safe_cmd - raw_cmd))
             self.cmd = spaces.apply_deadband(safe_cmd, cfg.limits.deadband)
         old_pos, old_vel_world = self.pos, self._world_velocity(self.yaw)

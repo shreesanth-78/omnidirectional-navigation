@@ -57,6 +57,10 @@ class ShieldCfg:
     r_safe: float = 0.6
     alpha: float = 2.0
     iterations: int = 40
+    # Also limit the speed toward predicted obstacles, with a margin of k_sigma standard
+    # deviations of the prediction.
+    predictive: bool = False
+    k_sigma: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -115,6 +119,9 @@ SHIELD_OVERRIDES = {
     "observe_executed": True,
     "reward": {"lam_shield": 0.45},
 }
+
+# Added for the row with the predictive shield. Chosen on training seeds.
+PREDICTIVE_SHIELD_OVERRIDES = {"shield": {"predictive": True, "k_sigma": 1.0}}
 
 
 def apply_overrides(cfg, overrides):
