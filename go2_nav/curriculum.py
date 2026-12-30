@@ -27,7 +27,15 @@ HELDOUT_SUITES = {
     ),
 }
 
-SUITES = {**{stage.name: stage for stage in STAGES}, **HELDOUT_SUITES}
+# Like heldout_erratic, with the same rate of random turns (1/s) for every obstacle.
+ERRATIC_SWEEP = {
+    f"erratic_{rate:g}": StageCfg(
+        f"erratic_{rate:g}", (8, 12), (0.3, 1.5), ("random_turn",), (rate, rate)
+    )
+    for rate in (0.0, 0.25, 0.5, 1.0, 2.0)
+}
+
+SUITES = {**{stage.name: stage for stage in STAGES}, **HELDOUT_SUITES, **ERRATIC_SWEEP}
 
 # Training seeds stay below this value, evaluation seeds start at it.
 EVAL_SEED_START = 1_000_000

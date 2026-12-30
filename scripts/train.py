@@ -1,7 +1,7 @@
 """Train a navigation policy with the curriculum.
 
 Example: python scripts/train.py --algo ppo --mode diff --seed 0 --steps 1500000
-PPO runs write a checkpoint regularly. Add --resume to continue an interrupted run,
+Every run writes a checkpoint regularly. Add --resume to continue an interrupted run,
 which gives the same model as a run without the interruption.
 """
 
@@ -101,9 +101,10 @@ class EpisodeLog(BaseCallback):
 
 
 class Checkpoint(BaseCallback):
-    """Save everything needed to continue an on-policy run exactly.
+    """Save everything needed to continue a run exactly.
 
-    The state is taken between two rollouts, when the rollout buffer is empty.
+    The state is taken between two rollouts. The rollout buffer of PPO is empty then. The
+    replay buffer of DQN is saved with the rest.
     """
 
     def __init__(self, path, every, manager, episode_log):
@@ -132,11 +133,14 @@ class Checkpoint(BaseCallback):
             "manager": self.manager,
             "episode_log_bytes": self.episode_log.size(),
             "lstm": getattr(self.model, "_last_lstm_states", None),
+            "replay": getattr(self.model, "replay_buffer", None),
+            "exploration": self.model.action_space.np_random.bit_generator.state,
             "random": (random.getstate(), np.random.get_state(), torch.get_rng_state()),
             "random_gpu": torch.cuda.get_rng_state() if self.model.device.type == "cuda" else None,
         }
         partial = self.path.with_suffix(".partial")
-        partial.write_bytes(pickle.dumps(state))
+        with open(partial, "wb") as file:
+            pickle.dump(state, file, protocol=pickle.HIGHEST_PROTOCOL)
         os.replace(partial, self.path)
 
 
@@ -210,13 +214,17 @@ def train(algo, mode, seed, steps, out, last_stage="C2", cfg=None, hyperparamete
         log = EpisodeLog(out / "episodes.csv")
         log_dir = out
     model.set_logger(configure(str(log_dir), ["csv", "tensorboard"]))
-    callbacks = [CurriculumCallback(manager), log]
-    if algo != "dqn":
-        callbacks.append(Checkpoint(checkpoint_path, checkpoint_every, manager, log))
+    callbacks = [
+        CurriculumCallback(manager), log, Checkpoint(checkpoint_path, checkpoint_every, manager, log)
+    ]
     if resume:
         env.episode_returns, env.episode_lengths = state["monitor"]
         if state["lstm"] is not None:
             model._last_lstm_states = state["lstm"]
+        if state.get("replay") is not None:
+            model.replay_buffer = state["replay"]
+            # Loading seeds the random actions of DQN again.
+            model.action_space.np_random.bit_generator.state = state["exploration"]
         python_state, numpy_state, torch_state = state["random"]
         random.setstate(python_state)
         np.random.set_state(numpy_state)
