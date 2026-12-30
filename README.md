@@ -6,14 +6,19 @@ ingredients really help. The result is a
 [prediction-aware safe navigation framework](#2-the-proposed-framework) for quadruped robots.
 
 **Current result:** in dense traffic with 8 to 12 moving obstacles the robot reaches its goal
-in **95% of episodes**, up from 79% without the safety shield and motion prediction. All
-results so far come from a **2D simulation**. The real robot and a 3D physics simulator have
-not been used yet.
+in **95% of episodes** in the 2D simulation it was trained in, up from 79% without the safety
+shield and motion prediction. On a **walking Go2 in a 3D physics simulator** the same policies
+reach **89%**, up from 70%. The real robot has not been used yet.
 
 ![The trained policy drives through dense traffic](docs/figures/episode.gif)
 
 *One test episode. The robot (dark blue) can move in any direction. Dotted circles show where
 it expects the obstacles to be in one second.*
+
+![The same kind of policy steers a walking Go2](docs/figures/walking.gif)
+
+*The policy steers a walking Go2 in the physics simulator MuJoCo. Orange cylinders are moving
+obstacles, the green disc is the goal.*
 
 ## Contents
 
@@ -113,7 +118,8 @@ What the tests show ([details](docs/phase_08_results.md)):
 |---|---|
 | Omnidirectional policy, shield in training, tracking and prediction | working in 2D simulation, 94% success in dense traffic |
 | Predictive shield with uncertainty margin | working in 2D simulation, helps with delayed sensors, benefit of the margin not shown |
-| Test with a walking Go2 in 3D simulation | planned (Phase 9) |
+| Test with a walking Go2 in 3D simulation | done in MuJoCo, 89% success in dense traffic without retraining |
+| Test on the real robot | not planned in this project |
 
 The building blocks (PPO, control barrier functions, Kalman filter) are established methods, see
 the [references](#11-references). The proposal is the way they are combined and the predictive
@@ -132,9 +138,9 @@ Ten times per second:
    or backwards (vx), sideways (vy) and turning (wz).
 4. **Protect.** The shield reduces speeds that lead toward an obstacle that is close now or
    is expected to be close soon.
-5. **Move.** The robot carries out the command. For now this is a simple motion model with a
-   delay and speed limits. The plan is to pass the command to a pre-trained Go2 walking
-   controller, which moves the legs.
+5. **Move.** The robot carries out the command. In training this is a simple motion model with a
+   delay and speed limits. In the [physics check](#check-with-a-walking-go2) a ready-made
+   walking controller moves the legs of a simulated Go2.
 
 ![What the robot measures and predicts](docs/figures/sensors.png)
 
@@ -290,6 +296,23 @@ compared with the table above yet. That comparison is part of Phase 10.
 
 ![Prediction error](docs/figures/prediction_error.png)
 
+### Check with a walking Go2
+
+The policies were trained with a simple motion model. In this check they steer a Go2 that
+walks on simulated legs in MuJoCo, without any retraining. A ready-made walking controller
+turns the speed commands into leg movements ([Phase 9](docs/phase_09_results.md)).
+
+| Version, 100 episodes per seed | C4, 2D | C4, walking | Erratic, 2D | Erratic, walking |
+|---|---|---|---|---|
+| Omnidirectional PPO | 79% | 70% | 72% | 67% |
+| with shield | 87% | 78% | 83% | 69% |
+| with shield and learned prediction | 97% | 87% | 89% | 80% |
+| with predictive shield and learned prediction | 95% | 89% | 91% | 81% |
+
+The order of the versions is nearly the same as in 2D, and the robot never fell. The lower
+success probably comes from the walking itself: the robot reaches only about two thirds of the
+commanded sideways speed and hardly reacts to very small commands.
+
 ## 6. What we learned
 
 - **Learning needs guidance.** Without both shaping and curriculum the robot reaches the goal in
@@ -306,13 +329,18 @@ compared with the table above yet. That comparison is part of Phase 10.
 - **Chasing obstacles remain unsolved.** Two thirds to three quarters of these episodes end in a
   collision, and the predictive shield makes it worse because the robot slows down.
   Chasers can be faster than the robot and are never seen in training.
+- **The 2D simulation ranks the versions well but is too optimistic.** A walking robot loses 6 to
+  10 points in dense traffic.
 
 ## 7. Limits
 
-- Everything is tested in a 2D simulation. The robot is a circle with a simple motion model.
+- Training and most tests use a 2D simulation in which the robot is a circle with a simple motion
+  model. The check in MuJoCo makes only the walking physical, not the sensors and obstacles.
+- Nothing was tested on the real robot.
 - Detections come from the true obstacle positions with added noise, not from the LiDAR scan. A
   real detector will make more mistakes.
-- The speed limits are assumed values until the Go2 walking controller is chosen.
+- The speed limits are assumed values. The walking controller of the check does not reach all of
+  them, above all sideways.
 - Three training seeds per version. Small differences may be luck. Phase 10 uses at least five.
 
 ## 8. Install and use
@@ -346,6 +374,14 @@ python scripts/train_predictor.py runs/phase_06/cv_seed0 runs/phase_06/cv_seed1 
 python scripts/run_ablation.py phase_07 --workers 3
 ```
 
+Test policies on the walking Go2. The first command downloads the robot model and the walking
+controller, about 30 MB:
+
+```powershell
+python scripts/fetch_go2.py
+python scripts/evaluate_physics.py runs/phase_07/nn_seed0 --suites C4
+```
+
 Three runs in parallel take about 80 minutes on a laptop with 8 cores. An interrupted run
 continues when the same command is started again. Draw the figures of this page:
 
@@ -360,6 +396,8 @@ Trained models are not in the repository. They will be published as a release in
 ```
 go2_nav/                 the simulator and all building blocks
   envs/go2_nav_2d.py     the environment (Gymnasium)
+  envs/go2_nav_walking.py  the same task with a walking robot
+  physics.py             walking Go2 in MuJoCo
   config.py              all settings
   spaces.py              observation and action layout
   lidar.py               LiDAR model
@@ -399,7 +437,7 @@ docs/                    plan, results of each phase, figures and tables
 
 **Validation and release**
 
-- [ ] **Phase 9: physics check.** Test the commands with a walking Go2 in a 3D simulator
+- [x] **Phase 9: physics check.** Policies steer a walking Go2 in MuJoCo ([results](docs/phase_09_results.md))
 - [ ] **Phase 10: full experiments.** At least five seeds, all versions compared, sweeps over noise and blind areas
 - [ ] **Phase 11: report and release.** Final results, demo videos, trained models, version 1.0
 
@@ -420,6 +458,9 @@ The full plan with the exit condition of each phase is in
 - [Stable-Baselines3](https://github.com/DLR-RM/stable-baselines3) and
   [Gymnasium](https://github.com/Farama-Foundation/Gymnasium) are used for training and
   simulation.
+- [MuJoCo](https://github.com/google-deepmind/mujoco) with the Go2 model of
+  [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) and a walking controller
+  from [rl_sar](https://github.com/fan-ziqi/rl_sar) are used for the physics check.
 
 ## License
 

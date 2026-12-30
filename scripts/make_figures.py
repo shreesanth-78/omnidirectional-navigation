@@ -1,7 +1,7 @@
 """Draw the figures of the README from the result tables and a trained policy.
 
 The tables are in docs/results. The episode and the sensor view need the trained runs of
-Phase 7, which are not in git. Example: python scripts/make_figures.py --only results
+Phase 7, which are not in git. The walking robot also needs scripts/fetch_go2.py. Example: python scripts/make_figures.py --only results
 """
 
 import argparse
@@ -78,7 +78,7 @@ def draw_architecture(path):
     box(9.3, 2.35, 1.65, 3.9, "Observation", "153 values\n\nLiDAR 36\n\npredicted\n3 x 36\n\ngoal 3\nvelocity 3\ncommand 3", "sense")
     box(11.5, 3.45, 1.75, 1.4, "PPO policy", "neural network,\nchooses the speeds\nvx, vy, wz", "decide")
     box(13.8, 3.45, 1.85, 1.4, "Safety shield", "trims commands\ntoward close and\npredicted obstacles", "decide")
-    box(11.5, 0.35, 4.15, 1.2, "Robot", "now: velocity model with lag and limits\nplanned (Phase 9): Go2 walking controller", "world")
+    box(11.5, 0.35, 4.15, 1.2, "Robot", "training: velocity model with lag and limits\ncheck: walking Go2 in MuJoCo", "world")
     box(5.0, 0.35, 3.75, 1.4, "Training only", "reward: goal, progress,\nclearance, smooth motion\ncurriculum C0 to C4, easy to hard", "world", dashed=True)
 
     arrow([(2.3, 5.7), (3.0, 5.7)])
@@ -282,9 +282,59 @@ def draw_sensors(path, run, seed, step):
     fig.savefig(path, bbox_inches="tight", facecolor="white")
 
 
+def draw_walking(path, run, seed):
+    """Animation of the walking Go2 in MuJoCo. Cylinders are obstacles, the disc is the goal."""
+    import mujoco
+    from PIL import Image
+    from stable_baselines3 import PPO
+
+    from go2_nav.envs.go2_nav_walking import Go2NavWalkingEnv
+
+    record = json.loads((run / "config.json").read_text(encoding="utf-8"))
+    cfg = apply_overrides(EnvCfg(), record["env"])
+    env = make_env(record["mode"], cfg, SUITES["C4"], base=Go2NavWalkingEnv)
+    model = PPO.load(run / "model", device="cpu")
+    base = env.unwrapped
+    base.robot.model.vis.headlight.ambient[:] = 0.45
+    base.robot.model.vis.headlight.diffuse[:] = 0.35
+    base.robot.model.light_type[:] = mujoco.mjtLightType.mjLIGHT_DIRECTIONAL
+    base.robot.model.light_diffuse[:] = 0.4
+    renderer = mujoco.Renderer(base.robot.model, 340, 480)
+    camera = mujoco.MjvCamera()
+    camera.distance, camera.elevation = 4.0, -35.0
+    obs, _ = env.reset(seed=seed)
+    # Look along the way to the goal.
+    camera.azimuth = float(np.rad2deg(np.arctan2(*(base.goal - base.pos)[::-1])))
+    camera.lookat[:] = [*base.pos, 0.2]
+    images, done = [], False
+
+    def cylinder(pos, radius, height, color):
+        scene = renderer.scene
+        mujoco.mjv_initGeom(
+            scene.geoms[scene.ngeom], mujoco.mjtGeom.mjGEOM_CYLINDER,
+            np.array([radius, height / 2, 0.0]), np.array([*pos, height / 2]),
+            np.eye(3).ravel(), np.array(color, dtype=np.float32),
+        )
+        scene.ngeom += 1
+
+    while not done:
+        obs, _, terminated, truncated, info = env.step(model.predict(obs, deterministic=True)[0])
+        done = terminated or truncated
+        camera.lookat[:2] += 0.2 * (base.pos - camera.lookat[:2])
+        renderer.update_scene(base.robot.data, camera)
+        cylinder(base.goal, base.cfg.goal_radius, 0.01, (0.0, 0.72, 0.58, 1.0))
+        for pos, radius in zip(base.obstacles.pos, base.obstacles.radius):
+            cylinder(pos, radius, 0.9, (0.96, 0.45, 0.19, 1.0))
+        images.append(Image.fromarray(renderer.render()).quantize(48))
+    outcome = next(k for k in ("success", "collision", "timeout") if info[k])
+    print(f"walking episode with seed {seed}: {outcome}, {len(images)} steps")
+    images += [images[-1]] * 10
+    images[0].save(path, save_all=True, append_images=images[1:], duration=100, loop=0)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    names = ("architecture", "results", "prediction_error", "episode", "sensors")
+    names = ("architecture", "results", "prediction_error", "episode", "sensors", "walking")
     parser.add_argument("--only", nargs="+", choices=names, default=names)
     parser.add_argument("--run", type=Path, default=ROOT / "runs" / "phase_07" / "nn_seed0")
     parser.add_argument("--seed", type=int, default=EVAL_SEED_START, help="episode to draw")
@@ -301,6 +351,8 @@ def main():
         draw_episode(FIGURES / "episode.gif", args.run, args.seed)
     if "sensors" in args.only:
         draw_sensors(FIGURES / "sensors.png", args.run, args.seed, args.step)
+    if "walking" in args.only:
+        draw_walking(FIGURES / "walking.gif", args.run, args.seed)
 
 
 if __name__ == "__main__":
