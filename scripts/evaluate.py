@@ -35,6 +35,7 @@ SHIELDS = {
     "off": {"shield": {"enabled": False, "predictive": False}},
     "on": {"shield": {"enabled": True, "predictive": False}},
     "predictive": {"shield": {"enabled": True, **PREDICTIVE_SHIELD_OVERRIDES["shield"]}},
+    "no_margin": {"shield": {"enabled": True, "predictive": True, "k_sigma": 0.0}},
 }
 METRICS = (
     "success", "collision", "timeout", "min_clearance", "path_len", "time", "mean_jerk", "return",
@@ -60,7 +61,9 @@ def load_run(run):
 def shield_name(cfg):
     if not cfg.enabled:
         return "off"
-    return "predictive" if cfg.predictive else "on"
+    if not cfg.predictive:
+        return "on"
+    return "predictive" if cfg.k_sigma else "no_margin"
 
 
 def hidden_collision(history, blind_deg, half_size):
