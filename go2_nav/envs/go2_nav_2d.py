@@ -125,17 +125,13 @@ class Go2Nav2DEnv(gym.Env):
             self.cmd = spaces.apply_deadband(safe_cmd, cfg.limits.deadband)
         old_pos, old_vel_world = self.pos, self._world_velocity(self.yaw)
 
-        self.vel = self.vel + np.clip(
-            self._alpha * (self.cmd - self.vel), -self._acc_step, self._acc_step
-        )
-        self.pos = old_pos + self._world_velocity(self.yaw + 0.5 * self.vel[2] * cfg.dt) * cfg.dt
-        self.yaw = spaces.wrap_angle(self.yaw + self.vel[2] * cfg.dt)
+        self._move()
         self.obstacles.step(cfg.dt, old_pos, old_vel_world, cfg.robot_radius)
 
         self.steps += 1
         dist_prev, self.dist = self.dist, self._goal_distance()
         self.clearance = self._clearance()
-        collision = self.clearance <= 0.0
+        collision = self.clearance <= 0.0 or self._fallen()
         success = not collision and self.dist <= cfg.goal_radius
         terminated = collision or success
         timeout = not terminated and self.steps >= cfg.max_steps
@@ -177,6 +173,19 @@ class Go2Nav2DEnv(gym.Env):
                 "shield_trim": self._trim_sum / self.steps,
             }
         return self._observe(), reward, terminated, timeout, info
+
+    def _move(self):
+        """Follow the command for one step with a first-order lag and limited acceleration."""
+        dt = self.cfg.dt
+        self.vel = self.vel + np.clip(
+            self._alpha * (self.cmd - self.vel), -self._acc_step, self._acc_step
+        )
+        self.pos = self.pos + self._world_velocity(self.yaw + 0.5 * self.vel[2] * dt) * dt
+        self.yaw = spaces.wrap_angle(self.yaw + self.vel[2] * dt)
+
+    def _fallen(self):
+        """The robot of the 2D model cannot fall."""
+        return False
 
     def _world_velocity(self, yaw):
         c, s = math.cos(yaw), math.sin(yaw)
