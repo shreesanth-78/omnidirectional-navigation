@@ -27,8 +27,16 @@ from go2_nav.wrappers import make_env  # noqa: E402
 # Sensor conditions, applied at evaluation only.
 SENSORS = {
     "nominal": {},
-    "blind_90": {"blind_deg": 90.0},
-    "delay_3": {"delay": 3},
+    **{f"blind_{deg}": {"lidar": {"blind_deg": float(deg)}} for deg in (90, 180, 270)},
+    **{f"delay_{steps}": {"lidar": {"delay": steps}} for steps in (1, 3, 5)},
+    # Noise of the LiDAR ranges and of the detections, as a multiple of the normal noise.
+    **{
+        f"noise_{k}": {
+            "lidar": {"sigma_abs": 0.01 * k, "sigma_rel": 0.01 * k},
+            "prediction": {"pos_noise": 0.05 * k},
+        }
+        for k in (3, 6, 10)
+    },
 }
 # Shields that can replace the one used in training.
 SHIELDS = {
@@ -82,7 +90,7 @@ def evaluate(run, suite, episodes, sensor="nominal", shield="trained", predictio
     """Run the deterministic policy and return one row per episode."""
     model, record = load_run(run)
     cfg = apply_overrides(EnvCfg(), record["env"])
-    cfg = apply_overrides(cfg, {"lidar": SENSORS[sensor]})
+    cfg = apply_overrides(cfg, SENSORS[sensor])
     if shield != "trained":
         cfg = apply_overrides(cfg, SHIELDS[shield])
     if prediction != "trained":

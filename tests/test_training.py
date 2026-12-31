@@ -50,7 +50,7 @@ def test_training_and_evaluation_are_reproducible(tmp_path, algo, mode):
 @pytest.mark.parametrize(
     "algo, frames, device, overrides",
     [
-        ("ppo", 1, "cpu", {}), ("ppo", 3, "cpu", {}), ("recurrent_ppo", 1, "cpu", {}),
+        ("ppo", 1, "cpu", {}), ("dqn", 1, "cpu", {}), ("ppo", 3, "cpu", {}), ("recurrent_ppo", 1, "cpu", {}),
         ("ppo", 1, "cpu", {**SHIELD_OVERRIDES, "prediction": {"kind": "cv"}}),
         (
             "ppo", 1, "cpu",
@@ -68,7 +68,8 @@ def test_resumed_run_equals_uninterrupted_run(tmp_path, weights_file, algo, fram
 
     def run(name, **kwargs):
         return train(
-            algo, "omni", 5, 4096, tmp_path / name, "C4", cfg, hyperparameters=SHORT["ppo"],
+            algo, "discrete" if algo == "dqn" else "omni", 5, 4096, tmp_path / name, "C4", cfg,
+            hyperparameters=SHORT["dqn" if algo == "dqn" else "ppo"],
             checkpoint_every=2500, frames=frames, device=device, **kwargs,
         )
 
