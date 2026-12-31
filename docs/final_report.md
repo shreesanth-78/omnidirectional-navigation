@@ -23,7 +23,7 @@ shield that corrects commands, also during training. We call the combination a
 The robot sees distances in 36 directions up to 5 m and noisy positions of the obstacles it can see.
 It chooses a forward, sideways and turning speed ten times per second. An episode ends at the
 goal, at a collision or after 40 s. The full description of the simulator is in the
-[README](../README.md#3-how-the-system-works) and the [notes](env_notes.md).
+[README](../README.md#4-how-the-system-works) and the [notes](env_notes.md).
 
 ## 2. Method
 
@@ -132,6 +132,8 @@ built something similar.
 
 ## 8. Reproduce
 
-The steps are in the [README](../README.md#8-install-and-use). The trained models are in the
+The steps are in the README: [install](../README.md#9-install-and-first-run),
+[simulate the Go2 in MuJoCo](../README.md#10-simulate-the-go2-in-mujoco-step-by-step) and
+[repeat the experiments](../README.md#11-train-and-repeat-the-experiments). The trained models are in the
 [release v1.0](https://github.com/shreesanth-78/omnidirectional-navigation/releases/tag/v1.0). With them
 the evaluation runs without training.

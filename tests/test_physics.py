@@ -89,3 +89,22 @@ def test_episode_is_repeatable_and_a_fall_ends_it():
     env.unwrapped.robot.data.qpos[3:7] = [0.0, 1.0, 0.0, 0.0]
     _, _, terminated, _, info = env.step([0.0, 0.0, 0.0])
     assert terminated and not info["success"]
+
+
+def test_simulate_command_writes_a_gif(tmp_path, capsys):
+    from PIL import Image
+
+    import simulate
+
+    simulate.main(["--command", "0.5", "0", "0", "--save", str(tmp_path / "walk.gif")])
+    speed = float(capsys.readouterr().out.split("vx ")[1].split()[0])
+    assert 0.3 < speed < 0.6
+    assert Image.open(tmp_path / "walk.gif").n_frames == 100
+
+
+def test_simulate_explains_a_missing_model(tmp_path, capsys):
+    import simulate
+
+    with pytest.raises(SystemExit):
+        simulate.main(["--simulator", "2d", "--run", str(tmp_path)])
+    assert "release" in capsys.readouterr().err
