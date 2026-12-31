@@ -12,13 +12,30 @@ Examples:
 """
 
 import argparse
+import subprocess
 import sys
 import time
 from pathlib import Path
 
-import numpy as np
-
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def project_python(root, prefix):
+    """Python of the project environment, or None if it is already in use or not installed."""
+    python = root / "omni_nav" / "Scripts" / "python.exe"
+    if not python.exists() or Path(prefix).resolve() == (root / "omni_nav").resolve():
+        return None
+    return python
+
+
+# Another Python, such as the one of Anaconda, does not have the right packages. This has to
+# happen before they are imported.
+if __name__ == "__main__" and (python := project_python(ROOT, sys.prefix)):
+    print("using the Python of the project environment omni_nav", flush=True)
+    sys.exit(subprocess.call([str(python), *sys.argv]))
+
+import numpy as np  # noqa: E402
+
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
 
 from evaluate import SENSORS, load_run  # noqa: E402
