@@ -6,8 +6,8 @@ ingredients really help. The result is a
 [prediction-aware safe navigation framework](#2-the-proposed-framework) for quadruped robots.
 
 **Current result:** in dense traffic with 8 to 12 moving obstacles the robot reaches its goal
-in **95% of episodes** in the 2D simulation it was trained in, up from 79% without the safety
-shield and motion prediction. On a **walking Go2 in a 3D physics simulator** the same policies
+in **95% of episodes** in the 2D simulation it was trained in, up from 80% without the safety
+shield and motion prediction and 71% for a baseline that cannot move sideways. On a **walking Go2 in a 3D physics simulator** the same policies
 reach **89%**, up from 70%. The real robot has not been used yet.
 
 ![The trained policy drives through dense traffic](docs/figures/episode.gif)
@@ -102,22 +102,25 @@ Here $\hat{p}_{jh}$ is the predicted position relative to the robot, $u_{jh}$ th
 toward it, $R_j$ the radius of the obstacle, $\sigma_{jh}$ the uncertainty of the prediction and
 $k = 1$ sets how careful the robot is. The limits from the measured distances stay in force.
 
-What the tests show ([details](docs/phase_08_results.md)):
+What the tests with five seeds show ([Phase 8](docs/phase_08_results.md),
+[Phase 10](docs/phase_10_results.md)):
 
 - **It clearly helps when the sensors are slow.** With LiDAR data that is 0.3 s old, collisions
-  fall from 11% to 7% in dense traffic and from 24% to 14% with erratic obstacles.
+  fall from 11% to 6% in dense traffic and from 22% to 15% with erratic obstacles.
 - **With current sensors** it keeps more distance, but success in dense traffic stays the same
   and the robot needs about 23% more time.
 - **Chasing obstacles catch the robot more often**, in 77% instead of 67% of episodes.
+- **It needs good detections.** With 6 times the normal sensor noise or more it does worse than
+  the first shield.
 - **The benefit comes from the predicted positions.** The uncertainty margin has not shown a
-  clear benefit so far.
+  clear benefit so far (three seeds).
 
 ### Status
 
 | Part | Status |
 |---|---|
-| Omnidirectional policy, shield in training, tracking and prediction | working in 2D simulation, 94% success in dense traffic |
-| Predictive shield with uncertainty margin | working in 2D simulation, helps with delayed sensors, benefit of the margin not shown |
+| Omnidirectional policy, shield in training, tracking and prediction | working in 2D simulation, 95% success in dense traffic |
+| Predictive shield with uncertainty margin | working in 2D simulation, helps with delayed sensors, fails with very noisy ones, benefit of the margin not shown |
 | Test with a walking Go2 in 3D simulation | done in MuJoCo, 89% success in dense traffic without retraining |
 | Test on the real robot | not planned in this project |
 
@@ -217,7 +220,7 @@ repeats an earlier stage, so that old skills are not forgotten.
 
 PPO collects experience with the current policy and improves it in small, limited steps, which
 makes training stable. Each run uses 3 million steps in 8 parallel environments, learning rate
-0.0003, clip range 0.2 and entropy bonus 0.005. Each version is trained with three seeds. Two
+0.0003, clip range 0.2 and entropy bonus 0.005. Each version is trained with five seeds. Two
 simpler baselines are included: a DQN with five fixed commands, and a PPO that can only drive
 forwards and turn.
 
@@ -226,7 +229,8 @@ forwards and turn.
 A policy that sees only the present could forget an obstacle that is hidden for a moment. We
 compared the plain policy with an LSTM, which is a network with memory, and with a stack of the
 last 10 observations. Neither helped, even with a blind area or delayed LiDAR. The plain policy
-was kept, with fixed limits that would bring the LSTM back if memory-related failures appear.
+was kept, with fixed limits for memory-related failures. They were reached only in extreme
+tests, where the LSTM did not do better either ([details](docs/phase_10_results.md#is-the-lstm-needed)).
 
 ### 4.6 Safety shield
 
@@ -264,35 +268,42 @@ The predicted circles are drawn into the same 36 sectors as the LiDAR, so the po
 ### 4.8 How we test
 
 - 200 fixed episodes per policy and test, with seeds that are never used in training.
-- Three training seeds per version, and 95% intervals that cover seeds and episodes.
-- Extra tests with a 90 degree blind area behind the robot and with LiDAR that is 0.3 s old.
+- Five training seeds per version, and 95% intervals that cover seeds and episodes.
+- Sweeps over sensor noise, blind area, sensor delay and how often obstacles turn.
 - Every run stores its settings, seed and git commit. Results that did not help are reported too.
 
 ## 5. Results
 
 ![Success rate of each version](docs/figures/results.png)
 
+All versions were trained with five seeds and the same number of steps
+([Phase 10](docs/phase_10_results.md), [all tables](docs/results/phase_10/tables.md)).
+
 | Version | Dense traffic (C4) | Erratic obstacles | Chasing obstacles | Details |
 |---|---|---|---|---|
-| Omnidirectional PPO | 79% | 68% | 30% | [Phase 3](docs/phase_03_results.md) |
-| with LSTM memory | 74% | 64% | 23% | [Phase 4](docs/phase_04_results.md) |
-| with shield | 86% | 79% | 28% | [Phase 5](docs/phase_05_results.md) |
-| with shield and constant-velocity prediction | 94% | 87% | 28% | [Phase 6](docs/phase_06_results.md) |
-| with shield and learned prediction | 94% | 88% | **33%** | [Phase 7](docs/phase_07_results.md) |
+| DQN with five fixed commands (baseline) | 32% | 32% | 2% | [Phase 2](docs/baseline_results.md) |
+| PPO without sideways motion (baseline) | 71% | 61% | 19% | [Phase 2](docs/baseline_results.md) |
+| Omnidirectional PPO | 80% | 70% | 30% | [Phase 3](docs/phase_03_results.md) |
+| with LSTM memory | 74% | 65% | 24% | [Phase 4](docs/phase_04_results.md) |
+| with shield | 86% | 78% | 29% | [Phase 5](docs/phase_05_results.md) |
+| with shield and constant-velocity prediction | 94% | 87% | 30% | [Phase 6](docs/phase_06_results.md) |
+| with shield and learned prediction | **95%** | 88% | **33%** | [Phase 7](docs/phase_07_results.md) |
 | with predictive shield and learned prediction | **95%** | **90%** | 23% | [Phase 8](docs/phase_08_results.md) |
-| *learned prediction replaced by the true future (oracle)* | *94%* | *92%* | *34%* | [Phase 7](docs/phase_07_results.md) |
+| *learned prediction replaced by the true future (oracle)* | *95%* | *91%* | *34%* | [Phase 7](docs/phase_07_results.md) |
 
-With LiDAR data that is 0.3 s old the predictive shield makes a clear difference:
+The documents of the single phases show the results with the three seeds available then.
 
-| Version, delayed sensors | Dense traffic (C4) | Erratic obstacles | Chasing obstacles |
-|---|---|---|---|
-| with shield | 76% | 64% | 25% |
-| with shield and learned prediction | 89% | 76% | **30%** |
-| with predictive shield and learned prediction | **94%** | **86%** | 26% |
+### When the sensors get worse
 
-The two baselines were trained with one seed and only up to stage C2, where DQN reaches 96% and
-the PPO that cannot move sideways 95% ([Phase 2](docs/baseline_results.md)). They cannot be
-compared with the table above yet. That comparison is part of Phase 10.
+![Success under growing disturbances](docs/figures/sweeps.png)
+
+*Dense traffic, except on the right, where all obstacles turn at random. The vertical axis starts at
+45%.*
+
+- **Old data:** the predictive shield is clearly best when the sensors are 0.3 s late or more.
+- **Noisy data:** it is also the most sensitive. At 10 times the normal noise it falls to 59%,
+  below the version without any prediction (83%).
+- **Blind area:** up to 90 degrees behind the robot costs very little.
 
 ![Prediction error](docs/figures/prediction_error.png)
 
@@ -302,7 +313,7 @@ The policies were trained with a simple motion model. In this check they steer a
 walks on simulated legs in MuJoCo, without any retraining. A ready-made walking controller
 turns the speed commands into leg movements ([Phase 9](docs/phase_09_results.md)).
 
-| Version, 100 episodes per seed | C4, 2D | C4, walking | Erratic, 2D | Erratic, walking |
+| Version, 3 seeds, 100 episodes each | C4, 2D | C4, walking | Erratic, 2D | Erratic, walking |
 |---|---|---|---|---|
 | Omnidirectional PPO | 79% | 70% | 72% | 67% |
 | with shield | 87% | 78% | 83% | 69% |
@@ -317,15 +328,17 @@ commanded sideways speed and hardly reacts to very small commands.
 
 - **Learning needs guidance.** Without both shaping and curriculum the robot reaches the goal in
   only 13% of C4 episodes. Either one alone is enough.
-- **Memory did not help** in these tests.
-- **The shield cut collisions** in dense traffic from 21% to 14%.
-- **Prediction more than halved the rest**, from 14% to 6%. The robot avoids obstacles earlier
+- **Moving in all directions helps.** It adds 9 points in dense traffic over a robot that can only
+  drive forwards and turn.
+- **Memory did not help.** With five seeds the LSTM is clearly worse than the plain policy.
+- **The shield cut collisions** in dense traffic from 20% to 14%.
+- **Prediction more than halved the rest**, from 14% to 5%. The robot avoids obstacles earlier
   and needs the shield less often.
 - **A better predictor did not make a clearly better robot.** The learned predictor is 7% more
   accurate in dense traffic, but success stays about the same. Even the true future does not
-  help there, so something else limits the robot.
+  help there. It does help when the sensors are slow.
 - **Looking ahead in the shield pays off when sensors are slow.** With current sensors it only
-  makes the robot more careful and slower.
+  makes the robot more careful and slower, and with very noisy detections it does harm.
 - **Chasing obstacles remain unsolved.** Two thirds to three quarters of these episodes end in a
   collision, and the predictive shield makes it worse because the robot slows down.
   Chasers can be faster than the robot and are never seen in training.
@@ -341,7 +354,8 @@ commanded sideways speed and hardly reacts to very small commands.
   real detector will make more mistakes.
 - The speed limits are assumed values. The walking controller of the check does not reach all of
   them, above all sideways.
-- Three training seeds per version. Small differences may be luck. Phase 10 uses at least five.
+- Five training seeds per version, three in the walking check. Small differences may be luck.
+- The policies never saw strong noise, long delays or large blind areas in training.
 
 ## 8. Install and use
 
@@ -383,9 +397,13 @@ python scripts/evaluate_physics.py runs/phase_07/nn_seed0 --suites C4
 ```
 
 Three runs in parallel take about 80 minutes on a laptop with 8 cores. An interrupted run
-continues when the same command is started again. Draw the figures of this page:
+continues when the same command is started again. Repeat the full comparison
+and draw the figures of this page:
 
 ```powershell
+python scripts/run_ablation.py phase_10 --workers 3
+python scripts/evaluate_all.py --workers 5
+python scripts/make_results.py
 python scripts/make_figures.py
 ```
 
@@ -438,7 +456,7 @@ docs/                    plan, results of each phase, figures and tables
 **Validation and release**
 
 - [x] **Phase 9: physics check.** Policies steer a walking Go2 in MuJoCo ([results](docs/phase_09_results.md))
-- [ ] **Phase 10: full experiments.** At least five seeds, all versions compared, sweeps over noise and blind areas
+- [x] **Phase 10: full experiments.** Five seeds, all versions compared, sweeps over noise, delay and blind areas ([results](docs/phase_10_results.md))
 - [ ] **Phase 11: report and release.** Final results, demo videos, trained models, version 1.0
 
 The full plan with the exit condition of each phase is in
