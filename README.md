@@ -476,7 +476,8 @@ pip install -r requirements.txt
 ```
 
 This downloads a few GB. The line in PowerShell now starts with `(omni_nav)`. In every new PowerShell
-window, go to the project folder and run the `Activate.ps1` line again.
+window, go to the project folder and run the `Activate.ps1` line again. With Anaconda the line may also show
+`(base)`, which is fine as long as `(omni_nav)` is there too. Only `simulate.py` finds the environment by itself.
 
 ### Step 3: get the trained models
 
@@ -687,7 +688,8 @@ python scripts/make_videos.py
 | Problem | Solution |
 |---|---|
 | `Activate.ps1 cannot be loaded because running scripts is disabled` | run `Set-ExecutionPolicy -Scope Process Bypass` and try again. It only applies to this window |
-| `No module named ...` | the environment is not active. Run `.\omni_nav\Scripts\Activate.ps1` |
+| `No module named ...` or `OMP: Error #15` | the environment is not active, for example because Anaconda's `(base)` is used. Run `.\omni_nav\Scripts\Activate.ps1` |
+| `can't open file ... simulate.py` | go to the project folder. If the file is missing there, run `git pull` |
 | `pip` finds no matching version of torch | check `python --version`, it must be 3.13 |
 | `no trained model in ...` | unpack `go2-nav-models.zip` in the project folder, not in a subfolder |
 | `the robot model is missing` | run `python scripts/fetch_go2.py` |
