@@ -91,13 +91,9 @@ def test_episode_is_repeatable_and_a_fall_ends_it():
     assert terminated and not info["success"]
 
 
-@needs_assets
 def test_simulate_command_writes_a_gif(tmp_path, capsys):
-    import sys
-
     from PIL import Image
 
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
     import simulate
 
     simulate.main(["--command", "0.5", "0", "0", "--save", str(tmp_path / "walk.gif")])
@@ -107,9 +103,6 @@ def test_simulate_command_writes_a_gif(tmp_path, capsys):
 
 
 def test_simulate_explains_a_missing_model(tmp_path, capsys):
-    import sys
-
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
     import simulate
 
     with pytest.raises(SystemExit):
