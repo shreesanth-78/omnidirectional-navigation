@@ -87,6 +87,8 @@ class WalkingGo2:
         self.scales = {k: cfg[f"{k}_scale"] for k in ("ang_vel", "dof_pos", "dof_vel")}
         self.parts = cfg["observations"]
         self.frames = len(cfg["observations_history"]) or 1
+        # Called after every control step, for example to draw the robot.
+        self.on_control = None
         self.reset([0.0, 0.0], 0.0)
 
     def reset(self, pos, yaw, settle=1.0):
@@ -170,4 +172,6 @@ class WalkingGo2:
                 self.data.ctrl[self.motors] = np.clip(torque, -self.limit, self.limit)
                 self.mj.mj_step(self.model, self.data)
             total += self.velocity
+            if self.on_control:
+                self.on_control()
         return total / max(steps, 1)
