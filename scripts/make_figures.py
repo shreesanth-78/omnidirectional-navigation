@@ -1,7 +1,10 @@
-"""Draw the figures of the README from the result tables and a trained policy.
+"""Draw the figures of the README that show the system and single episodes.
 
 The tables are in docs/results. The episode and the sensor view need the trained runs of
-Phase 7, which are not in git. The walking robot also needs scripts/fetch_go2.py. Example: python scripts/make_figures.py --only results
+Phase 7, which are not in git. The walking robot also needs scripts/fetch_go2.py. The plots
+of the final results come from scripts/make_results.py.
+
+Example: python scripts/make_figures.py --only sensors
 """
 
 import argparse
@@ -101,54 +104,6 @@ def draw_architecture(path):
     arrow([(8.75, 1.4), (9.9, 1.4), (9.9, 1.95), (12.37, 1.95), (12.37, 3.45)], dashed=True)
     ax.text(0.2, 7.35, "How the system works, one loop every 0.1 s", fontsize=14, weight="bold",
             color=INK, va="center")
-    fig.savefig(path, bbox_inches="tight", facecolor="white")
-
-
-ROWS = (
-    ("Omnidirectional PPO", "phase_03", "full", None),
-    ("+ safety shield", "phase_05", "shield", None),
-    ("+ constant-velocity prediction", "phase_06", "cv", None),
-    ("+ learned prediction", "phase_07", "nn", "nn"),
-    ("+ predictive shield", "phase_08", "pshield", "nn"),
-    ("true future (oracle, test only)", "phase_07", "nn", "oracle"),
-)
-PANELS = (
-    ("C4", "Dense traffic (C4)"),
-    ("heldout_erratic", "Erratic obstacles\n(not in training)"),
-    ("heldout_chaser", "Chasing obstacles\n(not in training)"),
-)
-
-
-def draw_results(path):
-    """Success of every main row, bars with 95% intervals."""
-    fig, axes = plt.subplots(1, 3, figsize=(12, 3.9), dpi=130, sharey=True)
-    for ax, (suite, title) in zip(axes, PANELS):
-        for i, (_, phase, variant, prediction) in enumerate(ROWS):
-            row = next(
-                r for r in read_table(phase, "by_variant")
-                if r["variant"] == variant and r["suite"] == suite
-                and r.get("sensor", "nominal") == "nominal"
-                and (phase != "phase_05" or r["shield"] == "on")
-                and (phase != "phase_08" or r["shield"] == "predictive")
-                and (prediction is None or r["prediction"] == prediction)
-            )
-            mean, low, high = (100 * float(row[f"success{k}"]) for k in ("", "_low", "_high"))
-            reference = prediction == "oracle"
-            ax.barh(i, mean, height=0.56, color="#b8b8b8" if reference else BLUE)
-            ax.plot([low, high], [i, i], color=INK, lw=1.4)
-            ax.text(max(high, mean) + 2, i, f"{mean:.0f}%", va="center", fontsize=10, color=INK)
-        ax.set_title(title, loc="left", fontsize=11, color=INK)
-        ax.set(xlim=(0, 112), xticks=[0, 25, 50, 75, 100], yticks=range(len(ROWS)))
-        ax.set_yticklabels([r[0] for r in ROWS], fontsize=10, color=INK)
-        ax.tick_params(length=0, labelcolor=MUTED, axis="x", labelsize=9)
-        ax.grid(axis="x", color=GRID, lw=0.7)
-        ax.set_axisbelow(True)
-        ax.spines[["top", "right", "bottom"]].set_visible(False)
-        ax.spines["left"].set_color(MUTED)
-    axes[0].invert_yaxis()
-    fig.supxlabel("Episodes that reach the goal (%), three training seeds, lines show 95% intervals",
-                  fontsize=9.5, color=MUTED)
-    fig.tight_layout()
     fig.savefig(path, bbox_inches="tight", facecolor="white")
 
 
@@ -334,7 +289,7 @@ def draw_walking(path, run, seed):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    names = ("architecture", "results", "prediction_error", "episode", "sensors", "walking")
+    names = ("architecture", "prediction_error", "episode", "sensors", "walking")
     parser.add_argument("--only", nargs="+", choices=names, default=names)
     parser.add_argument("--run", type=Path, default=ROOT / "runs" / "phase_07" / "nn_seed0")
     parser.add_argument("--seed", type=int, default=EVAL_SEED_START, help="episode to draw")
@@ -343,8 +298,6 @@ def main():
     FIGURES.mkdir(parents=True, exist_ok=True)
     if "architecture" in args.only:
         draw_architecture(FIGURES / "architecture.png")
-    if "results" in args.only:
-        draw_results(FIGURES / "results.png")
     if "prediction_error" in args.only:
         draw_prediction_error(FIGURES / "prediction_error.png")
     if "episode" in args.only:
