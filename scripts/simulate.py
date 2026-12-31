@@ -14,6 +14,7 @@ Examples:
 import argparse
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -57,6 +58,34 @@ class WindowClosed(Exception):
     pass
 
 
+def open_viewer(model, data):
+    """Open the MuJoCo window. Returns the window and a function that closes it.
+
+    MuJoCo destroys its window as soon as the user closes it, even while this program is
+    still drawing, which can crash. Here the window waits until the drawing has stopped.
+    """
+    import mujoco.viewer
+
+    simulate = mujoco.viewer._Simulate
+    destroy, stopped, destroyed = simulate.destroy, threading.Event(), threading.Event()
+
+    def destroy_later(window):
+        stopped.wait()
+        destroy(window)
+        destroyed.set()
+
+    simulate.destroy = destroy_later
+    viewer = mujoco.viewer.launch_passive(model, data, show_left_ui=False, show_right_ui=False)
+
+    def close():
+        viewer.close()
+        stopped.set()
+        destroyed.wait(5.0)
+        simulate.destroy = destroy
+
+    return viewer, close
+
+
 class MujocoView:
     """Shows the walking robot, the obstacles, their predicted positions, goal and walls."""
 
@@ -76,11 +105,7 @@ class MujocoView:
             self.renderer = mujoco.Renderer(model, 340, 480)
             self.camera = mujoco.MjvCamera()
         else:
-            import mujoco.viewer
-
-            self.viewer = mujoco.viewer.launch_passive(
-                model, robot.data, show_left_ui=False, show_right_ui=False
-            )
+            self.viewer, self.close_viewer = open_viewer(model, robot.data)
             self.camera = self.viewer.cam
         self.camera.distance, self.camera.elevation, self.camera.azimuth = 6.0, -35.0, 90.0
         self.steps, self.next_frame = 0, time.perf_counter()
@@ -158,7 +183,7 @@ class MujocoView:
     def close(self):
         self.robot.on_control = None
         if self.viewer:
-            self.viewer.close()
+            self.close_viewer()
 
 
 class PlotView:
