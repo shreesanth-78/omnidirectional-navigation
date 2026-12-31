@@ -20,6 +20,9 @@ it expects the obstacles to be in one second.*
 *The policy steers a walking Go2 in the physics simulator MuJoCo. Orange cylinders are moving
 obstacles, the green disc is the goal.*
 
+**More:** [final report](docs/final_report.md) | [slides](docs/slides.pptx) |
+[demo videos](#demo-videos) | [trained models](https://github.com/shreesanth-78/omnidirectional-navigation/releases/tag/v1.0)
+
 ## Contents
 
 1. [The basics](#1-the-basics)
@@ -307,6 +310,24 @@ The documents of the single phases show the results with the three seeds availab
 
 ![Prediction error](docs/figures/prediction_error.png)
 
+### Demo videos
+
+![Three versions in the same scene](docs/videos/comparison.gif)
+
+*Dense traffic, the same scene for all three versions.*
+
+![Three versions with late sensors](docs/videos/delay.gif)
+
+*Sensors that are 0.3 s late.*
+
+![Three versions caught by chasing obstacles](docs/videos/chasers.gif)
+
+*Chasing obstacles catch all three versions.*
+
+These episodes were picked to show strengths and weaknesses. How often each version succeeds is in the
+tables above. The videos are also part of the
+[release](https://github.com/shreesanth-78/omnidirectional-navigation/releases/tag/v1.0) as MP4 files.
+
 ### Check with a walking Go2
 
 The policies were trained with a simple motion model. In this check they steer a Go2 that
@@ -360,9 +381,11 @@ commanded sideways speed and hardly reacts to very small commands.
 ## 8. Install and use
 
 You need Windows with Python 3.13. A graphics card is only needed for the LSTM. Run these
-commands in PowerShell from the project folder:
+commands in PowerShell:
 
 ```powershell
+git clone https://github.com/shreesanth-78/omnidirectional-navigation
+cd omnidirectional-navigation
 python -m venv omni_nav
 .\omni_nav\Scripts\Activate.ps1
 pip install -r requirements.txt
@@ -373,6 +396,34 @@ Check the setup:
 ```powershell
 pytest
 ```
+
+### Use the trained models
+
+The [release](https://github.com/shreesanth-78/omnidirectional-navigation/releases/tag/v1.0) has the 40
+trained policies and the predictor (94 MB). Unpack them in the project folder:
+
+```powershell
+Invoke-WebRequest https://github.com/shreesanth-78/omnidirectional-navigation/releases/download/v1.0/go2-nav-models.zip -OutFile go2-nav-models.zip
+Expand-Archive go2-nav-models.zip -DestinationPath .
+```
+
+Test the best version in dense traffic, which takes a few minutes:
+
+```powershell
+python scripts/evaluate.py runs/phase_08/pshield_seed0 --suites C4 --out runs/evaluation
+```
+
+Repeat the full evaluation of all nine versions (about 100 minutes), then make the tables and plots:
+
+```powershell
+python scripts/evaluate_all.py --workers 5
+python scripts/make_results.py
+```
+
+The success rates should match [the published tables](docs/results/phase_10/tables.md). Other versions
+of the packages or another processor can change single episodes.
+
+### Train from the start
 
 Train and evaluate the policy with constant-velocity prediction:
 
@@ -388,6 +439,8 @@ python scripts/train_predictor.py runs/phase_06/cv_seed0 runs/phase_06/cv_seed1 
 python scripts/run_ablation.py phase_07 --workers 3
 ```
 
+### Walking robot, figures and videos
+
 Test policies on the walking Go2. The first command downloads the robot model and the walking
 controller, about 30 MB:
 
@@ -397,17 +450,19 @@ python scripts/evaluate_physics.py runs/phase_07/nn_seed0 --suites C4
 ```
 
 Three runs in parallel take about 80 minutes on a laptop with 8 cores. An interrupted run
-continues when the same command is started again. Repeat the full comparison
-and draw the figures of this page:
+continues when the same command is started again. The seeds of the final comparison are trained
+with `phase_03` to `phase_08` first and then `phase_10`, which took about 11 hours:
 
 ```powershell
 python scripts/run_ablation.py phase_10 --workers 3
-python scripts/evaluate_all.py --workers 5
-python scripts/make_results.py
-python scripts/make_figures.py
 ```
 
-Trained models are not in the repository. They will be published as a release in Phase 11.
+Draw the figures and videos of this page:
+
+```powershell
+python scripts/make_figures.py
+python scripts/make_videos.py
+```
 
 ## 9. Project structure
 
@@ -427,10 +482,10 @@ go2_nav/                 the simulator and all building blocks
   predictor.py           learned predictor and oracle
   wrappers.py            baselines, prediction input, frame stack
   policies.py            faster LSTM policy
-scripts/                 train, evaluate and draw figures
+scripts/                 train, evaluate, draw figures and make videos
 tests/                   automatic tests
 configs/                 example settings
-docs/                    plan, results of each phase, figures and tables
+docs/                    final report, slides, plan, results of each phase, figures, videos
 ```
 
 ## 10. Project checklist
@@ -457,7 +512,7 @@ docs/                    plan, results of each phase, figures and tables
 
 - [x] **Phase 9: physics check.** Policies steer a walking Go2 in MuJoCo ([results](docs/phase_09_results.md))
 - [x] **Phase 10: full experiments.** Five seeds, all versions compared, sweeps over noise, delay and blind areas ([results](docs/phase_10_results.md))
-- [ ] **Phase 11: report and release.** Final results, demo videos, trained models, version 1.0
+- [x] **Phase 11: report and release.** Final report, slides, demo videos, trained models, version 1.0 ([report](docs/final_report.md))
 
 The full plan with the exit condition of each phase is in
 [docs/PROJECT_PLAN.md](docs/PROJECT_PLAN.md).

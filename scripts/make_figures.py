@@ -136,12 +136,14 @@ def draw_prediction_error(path):
     fig.savefig(path, bbox_inches="tight", facecolor="white")
 
 
-def record_episode(run, suite, seed):
+def record_episode(run, suite, seed, sensors=None):
     """States of one episode driven by a trained policy."""
     from stable_baselines3 import PPO
 
     record = json.loads((run / "config.json").read_text(encoding="utf-8"))
-    env = make_env(record["mode"], apply_overrides(EnvCfg(), record["env"]), SUITES[suite])
+    cfg = apply_overrides(apply_overrides(EnvCfg(), record["env"]), sensors or {})
+    env = make_env(record["mode"], cfg, SUITES[suite])
+    predicts = cfg.prediction.kind != "none"
     model = PPO.load(run / "model", device="cpu")
     base = env.unwrapped
     obs, _ = env.reset(seed=seed)
@@ -150,7 +152,8 @@ def record_episode(run, suite, seed):
         frames.append(
             dict(
                 pos=base.pos.copy(), yaw=base.yaw, obstacles=base.obstacles.pos.copy(),
-                predicted=env.predicted.copy(), track_radius=env.tracker.radius.copy(),
+                predicted=env.predicted.copy() if predicts else np.empty((3, 0, 2)),
+                track_radius=env.tracker.radius.copy() if predicts else np.empty(0),
                 lidar=obs[LIDAR].copy() * base.cfg.lidar.r_max,
             )
         )
